@@ -1,0 +1,59 @@
+name: Build gta5psvr.prx
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # lets the last step publish a Release
+    steps:
+      - name: Checkout this plugin
+        uses: actions/checkout@v4
+
+      - name: Checkout GoldHEN Plugins SDK
+        uses: actions/checkout@v4
+        with:
+          repository: GoldHEN/GoldHEN_Plugins_SDK
+          path: SDK
+
+      - name: Install LLVM and lld
+        run: sudo apt-get update && sudo apt-get install -y clang llvm lld
+
+      - name: Download OpenOrbis toolchain
+        run: |
+          curl -sL https://github.com/illusion0001/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain.tar.gz | tar xz -C ./
+          echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
+          echo "GOLDHEN_SDK=$GITHUB_WORKSPACE/SDK" >> $GITHUB_ENV
+
+      - name: Host tests
+        run: |
+          cmake -S . -B build-host
+          cmake --build build-host
+          ./build-host/probe_tests
+          python3 -m unittest discover -s tests
+
+      - name: Build the GoldHEN SDK library
+        working-directory: SDK
+        run: make
+
+      - name: Build the plugin
+        run: make
+
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: gta5psvr
+          path: out/gta5psvr.prx
+          if-no-files-found: error
+
+      - name: Publish a Release with the .prx
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" out/gta5psvr.prx \
+            --title "gta5psvr build ${{ github.run_number }}" \
+            --notes "Built from commit ${{ github.sha }}. Not tested on a console, see the README." \
+            --target "${{ github.sha }}" --prerelease

@@ -1,0 +1,6 @@
+out/
+build*/
+__pycache__/
+*.sfo
+*.sfo.bak
+eboot.bin

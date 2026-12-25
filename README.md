@@ -1,0 +1,81 @@
+# gta5psvr
+
+A VR mod for GTA V on PS4 (USA disc ID `CUSA00419`, version `01.00`) with PSVR1, built as a GoldHEN plugin.
+
+## Milestone 1: can the game talk to the headset?
+
+The plugin loads the PSVR libraries inside GTA's process, initializes `libSceHmd`, opens the headset, reads its
+information, closes it again and reports what each call returned. **It does not draw anything in the headset.**
+It hooks nothing, patches nothing and reads no game memory.
+
+| Part | State |
+| --- | --- |
+| Probe logic (`src/core`) | Tested on a PC against fakes, with AddressSanitizer and UBSan. |
+| `param.sfo` tool | Tested on a PC against synthetic files, not against the real GTA file. |
+| PS4 code (`src/orbis`) | Type-checked against the OpenOrbis and GoldHEN SDK headers (with PC libc headers). Not linked here. |
+| `.prx` | Built by the GitHub workflow once this is pushed. |
+| On a console | **Never run.** |
+
+The `libSceHmd` signatures and layouts come from the [shadPS4](https://github.com/shadps4-emu/shadPS4) emulator's
+reverse engineering. The log dumps the raw bytes so they can be checked on real hardware.
+
+## Build
+
+Push to GitHub, open the Actions run, then download `gta5psvr.prx` from Releases.
+
+Local (Linux, clang and lld):
+
+    export OO_PS4_TOOLCHAIN=/path/to/OpenOrbis/PS4Toolchain
+    export GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK   # run `make` in it first
+    make
+
+PC tests:
+
+    cmake -S . -B build-host && cmake --build build-host && ./build-host/probe_tests
+    python3 -m unittest discover -s tests
+
+## Install and run
+
+1. Copy `gta5psvr.prx` to `/data/GoldHEN/plugins/`.
+2. Add to `/data/GoldHEN/plugins.ini`:
+
+       [CUSA00419]
+       /data/GoldHEN/plugins/gta5psvr.prx=1
+
+3. Connect the PSVR and camera, turn the headset on, start GTA V.
+4. About 30 s after boot a popup gives the result. It tries up to 3 times, 20 s apart.
+5. Keep `/data/GoldHEN/gta5psvr.log` (fallback `/data/gta5psvr.log`).
+
+## Run it twice
+
+**Run A:** as above, game untouched.
+
+**Run B:** with the "PSVR supported" flag set. Copy the game's `param.sfo` to a PC over FTP (expected at
+`/system_data/priv/appmeta/CUSA00419/param.sfo`, not verified here), then:
+
+    python3 tools/sfo_vr_flag.py set param.sfo
+
+Keep the `.bak`, copy the edited file back, reboot, jailbreak again, start the game. Whether the system rereads
+this file or keeps a cached copy is unknown. If runs A and B look identical, that is the first suspect.
+
+## Reading the popup
+
+| Popup says | Meaning |
+| --- | --- |
+| `HEADSET READY` | The process can open and query the headset. |
+| `OPENED, HEADSET NOT READY` | Open worked. `status` 1 = not ready, 2 = not detected, 3 = HMU disconnected. |
+| `OPENED, NO DEVICE INFO` | Open worked but the query failed or the layout is wrong. Send the log. |
+| `BLOCKED AT INIT` / `BLOCKED AT OPEN` | The hex codes say why. `0x811100xx` are HMD errors. |
+| only `load hmd=... module=0x8...` | The library would not load into this game. |
+
+## Next: drawing in the headset (not done)
+
+This needs the `sceHmdReprojection*` functions. shadPS4 lists their names but not their arguments, so they are not
+called here. Two ways to get them:
+
+- Trace a real VR game: hook `sceHmdReprojectionInitialize`, `SetDisplayBuffers`, `SetUserEventStart` and `Start`
+  in Hitman 3 VR and log the arguments and the structs they point to.
+- Dump a decrypted `libSceHmd.sprx` from the console and read those exports in Ghidra with a PS4 loader, to get
+  argument counts and struct sizes.
+
+After that: grab GTA's frame at the flip, then head-look (needs the `01.00` `eboot.bin`), then depth-based 3D.
