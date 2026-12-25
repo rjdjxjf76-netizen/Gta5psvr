@@ -6,9 +6,10 @@
 
 namespace gvr::config {
 
-// Target build, as stated by the project owner: USA disc ID, game version 1.00.
-// CUSA00419 is the USA title ID in public PS4 listings.
-inline constexpr const char* kTitleId = "CUSA00419";
+// Target builds, as stated by the project owner: USA and EU title IDs, game version 1.00.
+// Region mapping from public PS4 listings. The two eboot.bin files may differ, so any future game offset
+// must be recorded per title ID.
+inline constexpr const char* kTitleIds[] = {"CUSA00419" /* USA */, "CUSA00411" /* EU */};
 inline constexpr const char* kGameVersion = "01.00";
 
 // OpenOrbis include/orbis/_types/sysmodule.h

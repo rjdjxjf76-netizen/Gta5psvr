@@ -159,7 +159,9 @@ void FormatSummary(const ProbeReport& report, char* out, size_t size) {
 }
 
 TargetCheck CheckTarget(const char* titleId, const char* version) {
-    if (titleId == nullptr || strcmp(titleId, config::kTitleId) != 0) return TargetCheck::WrongTitle;
+    bool known = false;
+    for (const char* id : config::kTitleIds) known = known || (titleId != nullptr && strcmp(titleId, id) == 0);
+    if (!known) return TargetCheck::WrongTitle;
     if (version == nullptr || strcmp(version, config::kGameVersion) != 0) return TargetCheck::OtherVersion;
     return TargetCheck::Ok;
 }

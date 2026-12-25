@@ -144,7 +144,9 @@ void SmallBuffersStayTerminated() {
 void Target() {
     CHECK(gvr::CheckTarget("CUSA00419", "01.00") == gvr::TargetCheck::Ok);
     CHECK(gvr::CheckTarget("CUSA00419", "01.55") == gvr::TargetCheck::OtherVersion);
-    CHECK(gvr::CheckTarget("CUSA00411", "01.00") == gvr::TargetCheck::WrongTitle);
+    CHECK(gvr::CheckTarget("CUSA00411", "01.00") == gvr::TargetCheck::Ok);
+    CHECK(gvr::CheckTarget("CUSA00411", "01.55") == gvr::TargetCheck::OtherVersion);
+    CHECK(gvr::CheckTarget("CUSA00880", "01.00") == gvr::TargetCheck::WrongTitle);
     CHECK(gvr::CheckTarget(nullptr, nullptr) == gvr::TargetCheck::WrongTitle);
 }
 

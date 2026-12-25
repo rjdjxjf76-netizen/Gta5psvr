@@ -1,6 +1,6 @@
 # gta5psvr
 
-A VR mod for GTA V on PS4 (USA disc ID `CUSA00419`, version `01.00`) with PSVR1, built as a GoldHEN plugin.
+A VR mod for GTA V on PS4 (USA `CUSA00419` or EU `CUSA00411`, version `01.00`) with PSVR1, built as a GoldHEN plugin.
 
 ## Milestone 1: can the game talk to the headset?
 
@@ -13,7 +13,7 @@ It hooks nothing, patches nothing and reads no game memory.
 | Probe logic (`src/core`) | Tested on a PC against fakes, with AddressSanitizer and UBSan. |
 | `param.sfo` tool | Tested on a PC against synthetic files, not against the real GTA file. |
 | PS4 code (`src/orbis`) | Type-checked against the OpenOrbis and GoldHEN SDK headers (with PC libc headers) locally; the real build is the workflow. |
-| `.prx` | Compiled and linked by the GitHub workflow (release `build-1`), host tests passed there too. |
+| `.prx` | Compiled and linked by the GitHub workflow (see Releases), host tests passed there too. |
 | On a console | **Never run.** |
 
 The `libSceHmd` signatures and layouts come from the [shadPS4](https://github.com/shadps4-emu/shadPS4) emulator's
@@ -37,13 +37,13 @@ PC tests:
 ## Install and run
 
 1. Copy `gta5psvr.prx` to `/data/GoldHEN/plugins/`.
-2. Add to `/data/GoldHEN/plugins.ini`:
+2. Add to `/data/GoldHEN/plugins.ini` (use `[CUSA00411]` for the EU copy):
 
        [CUSA00419]
        /data/GoldHEN/plugins/gta5psvr.prx=1
 
 3. Connect the PSVR and camera, turn the headset on, start GTA V.
-4. About 30 s after boot a popup gives the result. It tries up to 3 times, 20 s apart.
+4. "made by kole" pops up when the plugin loads. About 30 s later a popup gives the result. It tries up to 3 times, 20 s apart.
 5. Keep `/data/GoldHEN/gta5psvr.log` (fallback `/data/gta5psvr.log`).
 
 ## Run it twice
@@ -51,7 +51,7 @@ PC tests:
 **Run A:** as above, game untouched.
 
 **Run B:** with the "PSVR supported" flag set. Copy the game's `param.sfo` to a PC over FTP (expected at
-`/system_data/priv/appmeta/CUSA00419/param.sfo`, not verified here), then:
+`/system_data/priv/appmeta/CUSA00419/param.sfo`, or `CUSA00411` for EU, not verified here), then:
 
     python3 tools/sfo_vr_flag.py set param.sfo
 

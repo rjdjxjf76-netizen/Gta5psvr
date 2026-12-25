@@ -132,7 +132,7 @@ bool CheckRunningGame() {
         case gvr::TargetCheck::WrongTitle:
             break;
     }
-    Notify("gta5psvr: not CUSA00419, doing nothing");
+    Notify("gta5psvr: not CUSA00419 or CUSA00411, doing nothing");
     return false;
 }
 
@@ -188,7 +188,7 @@ int32_t plugin_load(int32_t, const char*[]) {
     int expected = 0;
     if (!__atomic_compare_exchange_n(&g_loaded, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
 
-    Notify("gta5psvr: loaded, headset probe in 30 s");
+    Notify("made by kole");
 
     OrbisPthreadAttr attr;
     const bool haveAttr = scePthreadAttrInit(&attr) == 0;
