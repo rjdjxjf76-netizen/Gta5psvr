@@ -21,9 +21,9 @@ LIBS := -lSceLibcInternal -lGoldHEN_Hook -lkernel
 SRCS := $(wildcard src/core/*.cpp) $(wildcard src/orbis/*.cpp)
 OBJS := $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(SRCS))
 
-CXXFLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -std=gnu++20 -O2 -Wall -Wextra \
+CXXFLAGS := --target=x86_64-pc-freebsd12-elf -MMD -MP -fPIC -funwind-tables -c -std=gnu++20 -O2 -Wall -Wextra \
             -fno-exceptions -fno-rtti -fno-threadsafe-statics \
-            -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include \
+            -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include/c++/v1 -isystem $(TOOLCHAIN)/include \
             -I$(GH_SDK)/include -Isrc/core -Isrc/orbis
 
 LDFLAGS := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
@@ -54,6 +54,8 @@ $(PRX): $(OBJS)
 $(OBJDIR)/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $<
+
+-include $(OBJS:.o=.d)
 
 clean:
 	rm -rf $(OUT)

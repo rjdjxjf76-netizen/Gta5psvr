@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 #include <condition_variable>
+#include <map>
 #include <mutex>
-#include <set>
 
 class VirtualTime {
 public:
@@ -30,12 +30,11 @@ public:
 
     void Sleep(uint64_t us) {
         std::unique_lock lock(mutex_);
-        const auto wake = wakes_.insert(now_ + us);
+        Sleeper self;
+        sleepers_.emplace(now_ + us, &self);
         --running_;
         Advance();
-        changed_.wait(lock, [&] { return now_ >= *wake && !over_; });
-        wakes_.erase(wake);
-        ++running_;
+        self.wake.wait(lock, [&] { return self.awake; });
     }
 
     // A system call that never comes back.
@@ -57,19 +56,35 @@ public:
     }
 
 private:
+    struct Sleeper {
+        std::condition_variable wake;
+        bool awake = false;
+    };
+
+    // Only the threads whose time has come are woken, so that thousands of short sleeps stay cheap.
     void Advance() {
-        if (running_ > 0 || over_) return;
-        if (wakes_.empty() || *wakes_.begin() > limit_) {
-            over_ = true;
-        } else if (*wakes_.begin() > now_) {
-            now_ = *wakes_.begin();
+        if (running_ > 0 || over_) {
+            if (alive_ == 0) changed_.notify_all();
+            return;
         }
-        changed_.notify_all();
+        if (sleepers_.empty() || sleepers_.begin()->first > limit_) {
+            over_ = true;
+            changed_.notify_all();
+            return;
+        }
+        if (sleepers_.begin()->first > now_) now_ = sleepers_.begin()->first;
+        while (!sleepers_.empty() && sleepers_.begin()->first <= now_) {
+            Sleeper* const sleeper = sleepers_.begin()->second;
+            sleepers_.erase(sleepers_.begin());
+            sleeper->awake = true;
+            ++running_;
+            sleeper->wake.notify_one();
+        }
     }
 
     std::mutex mutex_;
     std::condition_variable changed_;
-    std::multiset<uint64_t> wakes_;
+    std::multimap<uint64_t, Sleeper*> sleepers_;
     uint64_t now_ = 1'000'000;
     uint64_t limit_ = UINT64_MAX;
     int alive_ = 0;

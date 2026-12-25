@@ -14,6 +14,7 @@ bool StartHeadsetLibrary();
 void StopHeadsetLibrary();
 
 [[nodiscard]] const hmd::Api& HeadsetApi();
+[[nodiscard]] int32_t HeadsetModule();
 [[nodiscard]] Headset ReadHeadset();
 [[nodiscard]] int32_t ReadHeadsetCode();
 

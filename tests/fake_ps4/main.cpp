@@ -3,12 +3,14 @@
 // What this proves: the plugin's own code, as compiled for the PS4, does the right calls in the right order.
 // What it cannot prove: that Sony's libraries accept them inside GTA V. Only a console can.
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -53,11 +55,83 @@ bool Between(uint64_t value, uint64_t low, uint64_t high) { return value >= low 
 // The first thing a player sees, in nearly every scenario: the first screen within 20 s of starting the game.
 void ExpectScreenEarly(const Record& r) { EXPECT(Between(Screen(r, 0)->openedUs, 5 * kSecond, 20 * kSecond)); }
 
+// The scenarios without a pretend GTA V end here: the headset is open, but there is no picture to put into it.
 void ExpectReadyBox(const Record& r, size_t index) {
     EXPECT(Screen(r, index)->kind == "box");
     EXPECT(Screen(r, index)->buttons == kOkOnly);
-    EXPECT(Has(Screen(r, index)->text, "connected and ready"));
+    EXPECT(Has(Screen(r, index)->text, "is connected, but the VR picture did not start"));
+    EXPECT(Has(Screen(r, index)->text, "0xE0000101"));
     EXPECT(r.headsetOpens == 1);
+}
+
+// ---- the picture in the headset
+
+std::vector<PictureRecord> PicturesBetween(const Record& r, uint64_t from, uint64_t to) {
+    std::vector<PictureRecord> found;
+    for (const PictureRecord& picture : r.pictures) {
+        if (Between(picture.atUs, from, to)) found.push_back(picture);
+    }
+    return found;
+}
+
+float Apart(float a, float b) {
+    float difference = fabsf(a - b);
+    while (difference > 180) difference = fabsf(difference - 360);
+    return difference;
+}
+
+// VR came up, the picture kept flowing, and nothing went to the TV any more.
+void ExpectVr(const Record& r, const Scenario& s) {
+    EXPECT(CountPopups(r, "GTA V is in VR now") == 1);
+    EXPECT(r.compositorRunning && r.outputRate == 13);
+    EXPECT(r.tornPasses == 0);
+    const std::vector<PictureRecord> last = PicturesBetween(r, s.runForUs - 10 * kSecond, s.runForUs);
+    EXPECT(last.size() >= 250 && last.size() <= 320);  // 30 a second
+    EXPECT(r.lastTvFlipUs < s.runForUs - 20 * kSecond);
+    EXPECT(r.headsetPasses > 100);
+    EXPECT(r.submitDones + 2 >= r.gameFrames);
+    EXPECT(r.flipEventsSeen <= r.gameFrames + 20);  // the compositor's flips are none of the game's business
+    EXPECT(r.log.size() < 260);  // nothing is logged per frame
+    EXPECT(CountPopups(r, "gta5psvr check: ") == 1);
+}
+
+// Head look: a fixed point of the game world must not move for the player while only the head turns.
+void ExpectStillWorld(const Record& r, uint64_t from, uint64_t to, float worst, float offCentre) {
+    const std::vector<PictureRecord> pictures = PicturesBetween(r, from, to);
+    EXPECT(pictures.size() > 20);
+    if (pictures.empty()) return;
+    float moved = 0, off = 0, low = 1000, high = -1000;
+    for (const PictureRecord& p : pictures) {
+        EXPECT(p.world && p.playing);
+        moved = fmaxf(moved, fmaxf(Apart(p.landmarkYaw, pictures[0].landmarkYaw),
+                                   Apart(p.landmarkPitch, pictures[0].landmarkPitch)));
+        off = fmaxf(off, p.offCentre);
+        low = fminf(low, p.yaw);
+        high = fmaxf(high, p.yaw);
+        EXPECT(fabsf(p.tangentY - 0.4663f) < 0.01f && fabsf(p.tangentX - 0.8290f) < 0.02f);  // 50 degrees, 16:9
+    }
+    if (moved > worst || off > offCentre) printf("    world moved %.2f, picture off centre by %.2f degrees\n", moved, off);
+    EXPECT(moved <= worst);
+    EXPECT(off <= offCentre);
+    if (to - from >= 10 * kSecond) EXPECT(high - low > 30);  // the head did turn
+}
+
+// The picture is a screen that stays where it is.
+void ExpectFixedScreen(const Record& r, uint64_t from, uint64_t to) {
+    const std::vector<PictureRecord> pictures = PicturesBetween(r, from, to);
+    EXPECT(pictures.size() > 20);
+    for (const PictureRecord& p : pictures) {
+        EXPECT(p.world && p.pitch == 0 && Apart(p.yaw, pictures[0].yaw) < 0.01f);
+        EXPECT(fabsf(p.tangentY - 0.45f) < 0.001f);
+    }
+}
+
+// VR failed or was not started, and GTA V goes on as if nothing had happened.
+void ExpectTv(const Record& r, const Scenario& s, const char* text) {
+    EXPECT(!r.screens.empty() && Has(r.screens.back().text, text));
+    EXPECT(!r.compositorRunning && r.outputRate == 3);
+    EXPECT(r.lastTvFlipUs > s.runForUs - kSecond);
+    EXPECT(r.gameFrames > (s.runForUs / kSecond - 10) * 25);
 }
 
 std::vector<Case> AllCases() {
@@ -273,7 +347,7 @@ std::vector<Case> AllCases() {
             EXPECT(r.screens.empty());
             EXPECT(CountPopups(r, "connect your PS VR") >= 2);
             EXPECT(CountPopups(r, "0x80b8000f / 0x80b80009") >= 2);
-            EXPECT(CountPopups(r, "connected and ready") == 1);
+            EXPECT(CountPopups(r, "0xE0000101") == 1);
             EXPECT(r.headsetOpens == 1);
             EXPECT(r.allThreadsEnded);
         });
@@ -499,13 +573,328 @@ std::vector<Case> AllCases() {
             },
             [](const Record& r) { EXPECT(CountPopups(r, "STUCK while") == 1); });
     }
+
+    // From here on GTA V runs. The headset is on, the connect screen passes by itself, VR starts at about 11 s.
+    const auto addVr = [&](const char* name, const std::function<void(Scenario&)>& set,
+                           const std::function<void(const Record&, const Scenario&)>& check) {
+        Case entry;
+        Scenario& s = entry.scenario;
+        s.name = std::string("VR: ") + name;
+        s.gameRuns = true;
+        s.headset = {{0, kReady}};
+        s.boxPresses = {{kSecond, 1}, {kSecond, 1}, {kSecond, 1}};
+        s.runForUs = 60 * kSecond;
+        set(s);
+        entry.check = [check, s](const Record& r) { check(r, s); };
+        cases.push_back(entry);
+    };
+
+    addVr("head look on version 1.00", [](Scenario&) {},
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              EXPECT(CountPopups(r, "head look is on") == 1);
+              ExpectFixedScreen(r, 15 * kSecond, 19 * kSecond);  // the scripts are not running yet
+              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+              EXPECT(r.pedView == 4);
+              EXPECT(r.lastRun == "-\n");
+          });
+    addVr("the game ignores the camera functions", [](Scenario& s) { s.cameraObeys = false; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 20.0f);
+          });
+    addVr("the game ignores the camera functions and look is inverted",
+          [](Scenario& s) {
+              s.cameraObeys = false;
+              s.invertedLook = true;
+          },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 35 * kSecond, 60 * kSecond, 0.5f, 20.0f);
+          });
+    addVr("turning with the right stick",
+          [](Scenario& s) { s.pad = {{{35 * kSecond, 36 * kSecond}, {0, 255}}}; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 28 * kSecond, 34'900'000, 0.5f, 6.0f);
+              ExpectStillWorld(r, 36'200'000, 60 * kSecond, 0.5f, 6.0f);
+              const auto before = PicturesBetween(r, 34 * kSecond, 34'900'000);
+              const auto after = PicturesBetween(r, 36'200'000, 37 * kSecond);
+              // Turning right by 130 degrees moves the world 130 degrees to the left.
+              const float turned = before.empty() || after.empty() ? 0 : Apart(after[0].landmarkYaw, before[0].landmarkYaw);
+              EXPECT(turned > 120 && turned < 140);
+          });
+    addVr("pause menu",
+          [](Scenario& s) {
+              s.paused = {35 * kSecond, 45 * kSecond};
+              s.pad = {{{35 * kSecond, 45 * kSecond}, {0, 200}}};
+          },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              EXPECT(r.pausedStick == 200);  // the map is moved with the right stick
+              ExpectStillWorld(r, 28 * kSecond, 34'900'000, 0.5f, 6.0f);
+              ExpectFixedScreen(r, 35'500'000, 44'900'000);
+              ExpectStillWorld(r, 45'500'000, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("film scene",
+          [](Scenario& s) { s.cutscene = {35 * kSecond, 45 * kSecond}; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectFixedScreen(r, 35'300'000, 44'900'000);
+              ExpectStillWorld(r, 45'500'000, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("driving",
+          [](Scenario& s) { s.inVehicle = {35 * kSecond, 50 * kSecond}; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 28 * kSecond, 34'900'000, 0.5f, 6.0f);
+              for (const PictureRecord& p : PicturesBetween(r, 36 * kSecond, 49 * kSecond)) {
+                  EXPECT(p.world && p.offCentre < 6);
+              }
+              ExpectStillWorld(r, 50'500'000, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("long press on the touch pad recentres the screen",
+          [](Scenario& s) {
+              s.scriptTable = false;
+              s.pad = {{{40 * kSecond, 42 * kSecond}, {0x100000, 128}}};
+          },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectFixedScreen(r, 30 * kSecond, 40'900'000);
+              ExpectFixedScreen(r, 41'200'000, 60 * kSecond);
+              const auto before = PicturesBetween(r, 40 * kSecond, 40'900'000);
+              const auto after = PicturesBetween(r, 41'200'000, 42 * kSecond);
+              EXPECT(!before.empty() && !after.empty() && Apart(before[0].yaw, after[0].yaw) > 3);
+              EXPECT(r.touchPadSeenByGame > 0);
+          });
+    addVr("the touch pad belongs to the plugin during head look",
+          [](Scenario& s) { s.pad = {{{40 * kSecond, 42 * kSecond}, {0x100000, 128}}}; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              EXPECT(r.touchPadSeenByGame == 0);
+          });
+    for (const char* version : {"01.33", "01.57"}) {
+        addVr("newer game version",
+              [&](Scenario& s) {
+                  s.name += std::string(" ") + version;
+                  s.version = version;
+                  s.scriptTable = false;
+                  s.runForUs = 120 * kSecond;
+              },
+              [](const Record& r, const Scenario& s) {
+                  ExpectVr(r, s);
+                  EXPECT(CountPopups(r, "head look only works on game version 1.00") == 1);
+                  ExpectFixedScreen(r, 20 * kSecond, 120 * kSecond);
+              });
+    }
+    addVr("no PlayStation Camera", [](Scenario& s) { s.cameraAttached = false; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 40 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("the camera sees the headset late", [](Scenario& s) { s.headSeenFromUs = 45 * kSecond; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              for (const PictureRecord& p : PicturesBetween(r, 20 * kSecond, 44 * kSecond)) EXPECT(!p.world);
+              EXPECT(CountPopups(r, "camera cannot see your headset") == 1);
+              ExpectStillWorld(r, 47 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("head tracking refused", [](Scenario& s) { s.trackerError = static_cast<int32_t>(0x81260806); },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              EXPECT(CountPopups(r, "no head tracking (tracker start, 0x81260806)") == 1);
+              for (const PictureRecord& p : r.pictures) EXPECT(!p.world);
+          });
+    for (const FlipStyle style : {FlipStyle::ForWorkload, FlipStyle::FlipAndDone, FlipStyle::Cpu}) {
+        addVr("other way of flipping",
+              [&](Scenario& s) {
+                  s.name += " " + std::to_string(static_cast<int>(style));
+                  s.flipStyle = style;
+              },
+              [](const Record& r, const Scenario& s) {
+                  ExpectVr(r, s);
+                  ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+              });
+    }
+    for (const uint32_t packet : {0x68750778u, 0x68750780u, 0x68750781u, 0x12345678u}) {
+        addVr("flip packet",
+              [&](Scenario& s) {
+                  char text[16];
+                  snprintf(text, sizeof(text), " %08x", packet);
+                  s.name += text;
+                  s.flipPacket = packet;
+              },
+              [packet](const Record& r, const Scenario& s) {
+                  ExpectVr(r, s);
+                  const bool interrupt = packet == 0x68750780u || packet == 0x68750781u;
+                  EXPECT(interrupt ? r.gpuInterrupts > 1000 : r.gpuInterrupts == 0);
+              });
+    }
+    addVr("two display buffers", [](Scenario& s) { s.gameBuffers = 2; },
+          [](const Record& r, const Scenario& s) {
+              EXPECT(CountPopups(r, "GTA V is in VR now") == 1 && r.compositorRunning);
+              ExpectStillWorld(r, 30 * kSecond, s.runForUs, 0.5f, 6.0f);
+          });
+    for (const uint32_t style : {0u, 1u, 2u, 3u}) {
+        for (const uint64_t from : {uint64_t{0}, 10'900'000ul, 11'000'000ul, 11'010'000ul}) {
+            const bool counts = style >= 2;
+            const uint32_t buffers = 2 + style % 2;
+            addVr(counts ? "the game counts flip events" : "the game checks the flip status",
+                  [&](Scenario& s) {
+                      s.name += ", " + std::to_string(buffers) + " buffers, busy at " + std::to_string(from / 1000) + " ms";
+                      s.gameCountsEvents = counts;
+                      s.gameBuffers = buffers;
+                      if (from != 0) s.gameBusyFromUs = from;
+                      s.gameBusyForUs = 200'000;
+                      s.gpuFrameUs = 9'000;
+                  },
+                  [](const Record& r, const Scenario& s) {
+                      EXPECT(CountPopups(r, "GTA V is in VR now") == 1 && r.compositorRunning);
+                      EXPECT(PicturesBetween(r, s.runForUs - 10 * kSecond, s.runForUs).size() >= 250);
+                  });
+        }
+    }
+    addVr("the game counts flip events, VR fails",
+          [](Scenario& s) {
+              s.gameCountsEvents = true;
+              s.compositorInitError = 1;
+          },
+          [](const Record& r, const Scenario& s) { ExpectTv(r, s, "VR compositor"); });
+    addVr("red and blue swapped", [](Scenario& s) { s.gameFormat = 0x80002200u; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("linear display buffers", [](Scenario& s) { s.gameTiled = false; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("the CPU cannot read the picture", [](Scenario& s) { s.pictureReadable = false; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("only the GPU can release the buffer on the TV", [](Scenario& s) { s.labelsWritable = false; },
+          [](const Record& r, const Scenario& s) { ExpectVr(r, s); });
+    addVr("unknown picture format", [](Scenario& s) { s.gameFormat = 0xC1060000u; },
+          [](const Record& r, const Scenario& s) { ExpectTv(r, s, "GTA V's picture format"); });
+    for (const auto& [pipe, queue] : {std::pair<uint32_t, uint32_t>{5, 5}, {4, 4}, {6, 7}}) {
+        addVr("the game uses our compute queue",
+              [&](Scenario& s) {
+                  s.name += " " + std::to_string(pipe);
+                  s.gameComputePipe = pipe;
+                  s.gameComputeQueue = queue;
+              },
+              [](const Record& r, const Scenario& s) { ExpectVr(r, s); });
+    }
+    addVr("output mode wants options", [](Scenario& s) { s.modeNeedsOptions = true; },
+          [](const Record& r, const Scenario& s) { ExpectVr(r, s); });
+    addVr("output mode refused", [](Scenario& s) { s.modeError = static_cast<int32_t>(0x80290001); },
+          [](const Record& r, const Scenario& s) {
+              ExpectTv(r, s, "VR output mode");
+              EXPECT(Has(r.screens.back().text, "0x80290001"));
+          });
+    addVr("VR buffers refused", [](Scenario& s) { s.vrBufferError = static_cast<int32_t>(0x80290001); },
+          [](const Record& r, const Scenario& s) { ExpectTv(r, s, "VR buffers"); });
+    addVr("compositor refused", [](Scenario& s) { s.compositorInitError = 1; },
+          [](const Record& r, const Scenario& s) { ExpectTv(r, s, "VR compositor"); });
+    addVr("compositor refuses every picture",
+          [](Scenario& s) { s.compositorStartError = static_cast<int32_t>(0x81110099); },
+          [](const Record& r, const Scenario& s) {
+              ExpectTv(r, s, "VR picture");
+              EXPECT(Has(r.screens.back().text, "0x81110099"));
+          });
+    const auto hideImports = [](Scenario& s) {
+        s.notImported = {"sceVideoOutOpen", "sceVideoOutRegisterBuffers", "sceVideoOutAddFlipEvent", "sceVideoOutSetFlipRate",
+                         "sceVideoOutSubmitFlip", "sceVideoOutGetFlipStatus", "sceGnmSubmitAndFlipCommandBuffers",
+                         "sceGnmSubmitAndFlipCommandBuffersForWorkload", "sceGnmRequestFlipAndSubmitDone",
+                         "sceGnmMapComputeQueue", "scePadReadState", "sceKernelWaitEqueue",
+                         "sceKernelAllocateDirectMemory"};
+    };
+    addVr("nothing shows in the import table: functions are redirected", hideImports,
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("the game's drawing calls are not found",
+          [&](Scenario& s) {
+              hideImports(s);
+              s.codeProtected = true;
+          },
+          [](const Record& r, const Scenario& s) {
+              ExpectTv(r, s, "GTA V's drawing calls");
+              EXPECT(Has(r.screens.back().text, "0xE0000101"));
+          });
+    addVr("Sony's libraries ask for the SDK version late", [](Scenario& s) { s.sdkReadAtLoad = false; },
+          [](const Record& r, const Scenario& s) { ExpectVr(r, s); });
+    addVr("the game's code is write-protected: no head look",
+          [](Scenario& s) {
+              s.codeProtected = true;
+              s.sdkReadAtLoad = false;
+          },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              EXPECT(CountPopups(r, "no head look (the game's code is write-protected") == 1);
+              ExpectFixedScreen(r, 20 * kSecond, 60 * kSecond);
+          });
+    addVr("the game wants all memory", [](Scenario& s) { s.gameMegabytes = 5050; },
+          [](const Record& r, const Scenario& s) {
+              ExpectTv(r, s, "memory for VR");
+              EXPECT(Has(r.screens.back().text, "0xE0000103"));
+          });
+    addVr("the game leaves 40 MB", [](Scenario& s) { s.gameMegabytes = 5016; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              EXPECT(CountPopups(r, "no head tracking (memory for head tracking, 0xE0000103)") == 1);
+          });
+    addVr("the game leaves just enough memory", [](Scenario& s) { s.gameMegabytes = 4950; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+          });
+    addVr("headset switched off and on again",
+          [](Scenario& s) {
+              s.headset = {{0, kReady}, {30 * kSecond, kNotReady}, {50 * kSecond, kReady}};
+              s.runForUs = 90 * kSecond;
+          },
+          [](const Record& r, const Scenario& s) {
+              EXPECT(CountPopups(r, "GTA V is in VR now") == 2);
+              EXPECT(CountPopups(r, "back on the TV") == 1);
+              EXPECT(PicturesBetween(r, 38 * kSecond, 50 * kSecond).empty());
+              EXPECT(r.compositorRunning && r.headsetOpens == 2 && r.tornPasses == 0);
+              ExpectStillWorld(r, 60 * kSecond, s.runForUs, 0.5f, 6.0f);
+          });
+    addVr("last run died in the compositor", [](Scenario& s) { s.lastRun = "Dstarting the headset compositor\n"; },
+          [](const Record& r, const Scenario& s) {
+              ExpectTv(r, s, "Last time GTA V closed while the plugin was starting the headset compositor");
+              EXPECT(r.pictures.empty() && r.lastRun == "-\n");
+          });
+    addVr("last run died in head tracking", [](Scenario& s) { s.lastRun = "Tstarting head tracking\n"; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              EXPECT(CountPopups(r, "Trying without head tracking") == 1);
+              for (const PictureRecord& p : r.pictures) EXPECT(!p.world);
+          });
+    addVr("last run died in the camera steering", [](Scenario& s) { s.lastRun = "Shooking up the game camera\n"; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              EXPECT(CountPopups(r, "Trying without head look") == 1);
+              ExpectFixedScreen(r, 20 * kSecond, 60 * kSecond);
+              EXPECT(r.pedView == 1);
+          });
+    addVr("last run died while the game started", [](Scenario& s) { s.lastRun = "Mstarting the game\n"; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);  // no reserve this time, but the game leaves enough
+              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
+          });
     return cases;
 }
 
 void CheckAlways(const Record& r, const Scenario& scenario) {
     EXPECT(!r.popups.empty() && r.popups[0].text == "made by kole");
     EXPECT(!r.popups.empty() && r.popups[0].atUs <= kSecond + 1);
-    EXPECT(r.priorities.size() == 2);
+    if (!r.loaded.empty()) EXPECT(r.priorities.size() >= 2);
     if (scenario.hangsIn.empty()) EXPECT(CountPopups(r, "STUCK") == 0);
     for (const std::string& mistake : r.mistakes) {
         printf("    FAIL mistake: %s\n", mistake.c_str());
@@ -525,6 +914,10 @@ void Print(const Record& r) {
         if (!shown.text.empty()) printf("--------\n");
     }
     for (const std::string& line : r.log) printf("      log %s\n", line.c_str());
+    if (r.gameFrames > 0) {
+        printf("    %u game frames, %u TV flips, %zu pictures to the headset, %u passes (%u torn)\n", r.gameFrames, r.tvFlips,
+               r.pictures.size(), r.headsetPasses, r.tornPasses);
+    }
 }
 
 int RunCase(const std::string& elf, const Case& entry, bool verbose) {
@@ -555,26 +948,36 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    int run = 0, failed = 0;
+    // The plugin keeps state, so every scenario gets a console of its own: a process, two of them at a time.
+    int run = 0, failed = 0, active = 0;
+    std::map<pid_t, std::string> names;
+    const auto finishOne = [&] {
+        int status = 0;
+        const pid_t child = wait(&status);
+        --active;
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return;
+        ++failed;
+        if (WIFSIGNALED(status)) printf("    FAIL %s: killed by signal %d\n", names[child].c_str(), WTERMSIG(status));
+    };
     for (const Case& entry : AllCases()) {
         if (!filter.empty() && entry.scenario.name.find(filter) == std::string::npos) continue;
         ++run;
         fflush(stdout);
-        const pid_t child = fork();  // the plugin keeps state, so every scenario gets a console of its own
+        if (active >= 2) finishOne();
+        const pid_t child = fork();
         if (child == 0) {
-            alarm(60);
+            alarm(120);
+            static char buffer[1 << 20];
+            setvbuf(stdout, buffer, _IOFBF, sizeof(buffer));  // one scenario's lines stay together
             printf("- %s\n", entry.scenario.name.c_str());
             const int result = RunCase(elf, entry, verbose);
             fflush(stdout);
             _exit(result);
         }
-        int status = 0;
-        waitpid(child, &status, 0);
-        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            ++failed;
-            if (WIFSIGNALED(status)) printf("    FAIL killed by signal %d\n", WTERMSIG(status));
-        }
+        names[child] = entry.scenario.name;
+        ++active;
     }
+    while (active > 0) finishOne();
     printf("%d scenarios, %d failed\n", run, failed);
     return run > 0 && failed == 0 ? 0 : 1;
 }

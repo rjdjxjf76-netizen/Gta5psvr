@@ -1,21 +1,22 @@
 # gta5psvr
 
 A VR mod for GTA V on PS4 with PSVR1, built as a GoldHEN plugin. Made by kole.
-Discs `CUSA00419` (USA), `CUSA00411` (EU) and `CUSA00880`, any game update.
+Discs `CUSA00419` (USA), `CUSA00411` (EU) and `CUSA00880`.
 
 ## What this build does
 
-When GTA V starts, it puts up the **"connect your PlayStation VR" screen** and keeps it up until the headset is on or
-you choose to play without VR. Then it opens the headset and says so.
+1. Puts up the **"connect your PlayStation VR" screen** until the headset is on, or you choose to play without VR.
+2. Takes GTA V's finished frames and shows them **in the headset** through Sony's own VR compositor, at 120 Hz.
+3. **Game version 1.00:** switches to first person and turns the game camera with your head.
+   Every other version: the game on a big screen that stays put while you look around.
 
-**It does not show GTA V in the headset yet.** It hooks nothing, patches nothing and reads no game memory.
+The picture is the same for both eyes: there is no 3D depth yet.
 
 | Part | State |
 | --- | --- |
-| Connect screen and headset logic (`src/core`) | Tested as described below. |
-| The compiled plugin | Its real machine code runs through 49 situations in a fake PS4 (`tests/fake_ps4`) before every release. |
-| `param.sfo` tool | Tested on a PC against synthetic files, not against the real GTA file. |
-| On a console | **Not confirmed yet.** Whether Sony's screen opens in a game that is not marked as a VR game is unknown, so there are two fallbacks. |
+| Connect screen, opening the headset | **Seen working on a console** (CUSA00419 1.00, build 5). |
+| Picture in the headset, head look | **Not confirmed on a console yet.** Whether Sony's compositor and tracker accept GTA V as a VR app, and whether enough memory is left, can only be seen there. Every step that is refused puts the game back on the TV and shows a code. |
+| The compiled plugin | Its real machine code runs through 113 situations against a fake PS4 with a pretend GTA V (`tests/fake_ps4`) before every release. |
 
 ## Install
 
@@ -33,29 +34,49 @@ you choose to play without VR. Then it opens the headset and says so.
 | --- | --- |
 | At once | Popup "made by kole". |
 | About 5 s | Popup "opening the PS VR connect screen". |
-| About 10 s | Sony's own "connect your PlayStation VR" screen, as in real VR games. It closes by itself when the headset is on. |
-| If the PS4 refuses that one, or it does not appear within 25 s | Our own box, "Connect your PlayStation VR", with OK (check again) and Cancel (play without VR). It also closes by itself. |
-| If the PS4 refuses both | A popup every 30 to 45 s, and both screens are tried again each time. |
-| Headset on | Box "PlayStation VR connected and ready!". With the headset on from the start, this is the only screen. |
+| About 10 s | Sony's "connect your PlayStation VR" screen, unless the headset is on already. |
+| Headset on | Popup "starting the VR picture". The TV may go black for a moment: the output switches to 120 Hz. |
+| A second later | GTA V in the headset, popup "GTA V is in VR now!". |
+| Once you are in the game (1.00) | Popup "head look is on". |
+| 40 s after the first picture | Popup "gta5psvr check: ..." with numbers that help when something looks wrong. |
 
-If you cancel Sony's screen, a box asks whether to go back to it or play without VR.
+If you cancel Sony's screen, a box asks whether to go back to it or play without VR. If the PS4 refuses it, the plugin
+shows its own box instead, and popups if that is refused too.
+
+## Playing
+
+- Look around with your head. The camera must see the headset; without a camera its own sensors have to do.
+- The right stick turns you. While you hold L1, D-pad left or D-pad down it works the game's wheels as usual.
+- Hold the touch pad for a second to recentre: the fixed screen, or "straight ahead" in a vehicle.
+- Menus, films and loading screens appear on a fixed screen.
+- Headset off: the game goes back to the TV after 5 s. Headset on again: back to VR.
+- A small flickering square in the top left corner is intended. It tells the plugin which camera a frame was drawn with.
 
 ## If something goes wrong
 
-Our own box ends with `(info A / B)`: A is why Sony's screen was not used, B is what the headset library said.
+A box "the VR picture did not start" names the step and a code. Please send both.
 
-| Code | Meaning |
+| Failed at | Usual reason |
 | --- | --- |
-| A `-` | Sony's screen was fine. |
-| A `0x80b8....` | The system's own dialog error, for example `0x80b8000f` = not supported. |
-| A `0xe0000001` / `2` / `3` / `4` / `5` | It opened but never started / closed itself at once / did not appear / claimed a headset that is not there / its library could not be loaded. |
-| B `0x1` / `0x2` / `0x3` | Headset off / not found / PS VR box not plugged in by USB. |
-| B `0x8111....` | Headset library error. |
+| `GTA V's drawing calls` `0xE0000101` | The game's calls into the system were not found. |
+| `GTA V's picture` `0xE0000102` | The game showed no frames the plugin could see. |
+| `memory for VR` `0xE0000103` | GTA V left too little memory (24 MB needed, 100 MB with head tracking). |
+| `GTA V's picture format` | The code is the format; it needs support in the plugin. |
+| `VR output mode`, `VR buffers` `0x8029....` | The video output refused the VR mode or the buffers. |
+| `VR compositor`, `VR display buffers`, `VR picture` `0x8111....` | Sony's headset library refused. |
+
+Popup "no head tracking (step, code)": the picture works, but as a flat screen that follows your head.
+
+If the game crashes, just start it again: the plugin remembers what it was doing, says so, and leaves that part out
+once. The start after that tries everything again.
+
+The connect screen's own box ends with `(info A / B)`: A is why Sony's screen was not used (`0x80b8....` = the system's
+dialog error, `0xe0000001` to `5` = it opened but never started / closed itself / did not appear / claimed a headset
+that is not there / could not be loaded), B is what the headset library said (`0x1` off, `0x2` not found, `0x3` USB
+cable of the PS VR box missing).
 
 - Popup `STUCK while ...`: that system call never came back.
-- Nothing after "made by kole": send the log.
-- The log is `/data/GoldHEN/gta5psvr.log` (or `/data/gta5psvr.log`). Its first line is written the moment the plugin
-  loads, so no log at all means GoldHEN never loaded it.
+- The log is `/data/GoldHEN/gta5psvr.log` (or `/data/gta5psvr.log`).
 
 ### Second way to force the prompt
 
@@ -66,6 +87,25 @@ If the PS4 refuses Sony's screen, the reason may be that GTA V is not marked as 
 
 Copy the file over FTP, keep the `.bak`, put it back, reboot, jailbreak again. The expected place is
 `/system_data/priv/appmeta/CUSA00419/param.sfo`. **Not verified:** whether the system reads the flag from that copy.
+
+## How it works
+
+- **Finding the game's calls:** at load, before the game runs, the plugin replaces the addresses of a few system
+  functions in GTA V's own import table (`game_hooks.cpp`). No offsets, so it fits every game version.
+- **Memory:** it sets 100 MB aside before the game takes its own. If GTA V then fails to get memory, the block is given
+  back and the request repeated (`vr_memory.cpp`).
+- **Taking the picture:** the game's "submit and flip" becomes "submit", with a packet that reports when the GPU is
+  done. A stand-in answers the game's questions about its flips, so it keeps its own pace (`game_video.cpp`).
+- **Showing it:** the display buffer goes to `sceHmdReprojectionStart` as a texture, with the field of view and the
+  direction the game camera had (`vr_session.cpp`, `vr_display.cpp`). The compositor keeps the world still between
+  frames.
+- **Head look (1.00):** one script function that runs every frame is hooked, and the camera functions are called from
+  there (`game_script.cpp`). If the game ignores them, the right stick is used to follow the head (`head_look.cpp`).
+- **SDK version:** Sony's VR libraries are told the game was built with SDK 5.50, because they treat older games
+  differently (`sdk_version.cpp`).
+
+The only game address is the script function table of version 1.00 in `src/core/config.hpp`. Everything found there is
+checked before it is used.
 
 ## Build
 
@@ -78,27 +118,29 @@ Every push builds and tests. Local (Linux, clang and lld):
 Tests:
 
     cmake -S . -B build-host && cmake --build build-host
-    ./build-host/probe_tests
+    ./build-host/probe_tests && ./build-host/picture_tests
     ./build-host/fake_ps4 out/gta5psvr.elf            # -v shows the timeline of each situation
     python3 -m unittest discover -s tests
 
-The fake PS4 loads the compiled plugin, gives it stand-ins for Sony's libraries that check every parameter, and plays
-a scripted player and headset. It proves the plugin makes the right calls in the right order. It cannot prove that
-Sony's libraries accept them inside GTA V.
+The fake PS4 loads the compiled plugin and runs it next to a pretend GTA V with a GPU that executes the packets, a
+video output with flips and labels, Sony's compositor and tracker, and a head that keeps moving. It checks, for example,
+that a fixed point of the game world stays within half a degree while the head turns. It cannot prove that Sony's
+libraries accept the calls inside GTA V.
 
 ## Where the facts come from
 
-- [ALVR-PS4](https://github.com/nicolas-riera/ALVR-PS4) (MIT): how homebrew drives a PSVR, checked by its author on a
-  PS4 and a PS4 Pro with firmware 11.00 and GoldHEN. Its `docs/psvr-technical-reference.md` covers the setup dialog,
-  the video mode, the compositor and the tracker.
-- [shadPS4](https://github.com/shadps4-emu/shadPS4): `libSceHmd` and dialog signatures, error codes.
-- [OpenOrbis](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain): message dialog layout, library ids.
+- [ALVR-PS4](https://github.com/nicolas-riera/ALVR-PS4) (MIT, Copyright (c) 2026 Nicolas Riera): structs, values and call
+  order for the VR output mode, the compositor, the camera and the tracker. Its author checked them on a PS4 and a PS4
+  Pro with firmware 11.00 and GoldHEN.
+- [PS4-GTA-V-Native-Caller](https://github.com/2much4u/PS4-GTA-V-Native-Caller) (MIT, Copyright (c) 2016 Carlos Pizarro,
+  Copyright (c) 2017 2much4u): script function table and hashes of game version 1.00.
+- [shadPS4](https://github.com/shadps4-emu/shadPS4): GPU packets, texture descriptors, flip and event behaviour, headset
+  and dialog signatures, error codes.
+- [OpenOrbis](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) and
+  [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK): kernel and controller structs, disassembler.
 
-## Next: GTA V in the headset (not done)
+## Known limits and next steps
 
-ALVR-PS4 documents the calls that were missing, `sceHmdReprojectionStart` included. The plan:
-
-1. Register two VR buffers on the game's video output, switch it to 120 Hz, start the compositor.
-2. Take GTA's finished frame at the flip and hand it to the compositor, first as a flat screen, then per eye.
-3. Run the headset tracker and turn head movement into camera movement.
-4. Depth-based 3D, then motion controllers.
+- The first-person view covers about 79 x 50 degrees, so there is black above and below it. A wider view comes next.
+- 30 pictures a second from the game; the compositor smooths head turns, not movement.
+- Then: 3D depth, head look on newer game versions, motion controllers.

@@ -2,6 +2,7 @@
 
 #include <orbis/libkernel.h>
 
+#include "crash_guard.hpp"
 #include "io.hpp"
 
 namespace gvr::orbis {
@@ -18,6 +19,7 @@ void Step(const char* name) {
     __atomic_store_n(&g_stepName, name, __ATOMIC_RELEASE);
     Alive();
     Logf("step: %s", name);
+    NoteStep(name);
 }
 
 void Alive() { __atomic_add_fetch(&g_stepNumber, 1, __ATOMIC_ACQ_REL); }

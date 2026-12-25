@@ -50,6 +50,10 @@ bool ElfImage::Load(const std::string& path, const std::function<void*(const std
             case DT_PLTRELSZ: pltSize = dynamic->d_un.d_val; break;
             case DT_SYMTAB: symbols = dynamic->d_un.d_ptr; break;
             case DT_STRTAB: strings = dynamic->d_un.d_ptr; break;
+            case DT_INIT_ARRAYSZ:
+                if (dynamic->d_un.d_val == 0) break;
+                error = "the plugin has start-up constructors, and nothing on the console runs them";
+                return false;
             default: break;
         }
     }

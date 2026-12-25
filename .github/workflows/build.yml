@@ -33,6 +33,7 @@ jobs:
           cmake -S . -B build-host
           cmake --build build-host
           ./build-host/probe_tests
+          ./build-host/picture_tests
           python3 -m unittest discover -s tests
 
       - name: Build the GoldHEN SDK library

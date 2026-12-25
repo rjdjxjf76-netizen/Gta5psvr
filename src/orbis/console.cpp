@@ -6,7 +6,9 @@
 
 #include "config.hpp"
 #include "io.hpp"
+#include "kernel.hpp"
 #include "progress.hpp"
+#include "sdk_version.hpp"
 #include "system_libs.hpp"
 
 namespace gvr::orbis {
@@ -14,6 +16,7 @@ namespace gvr::orbis {
 namespace {
 
 hmd::Api g_hmd;
+int32_t g_hmdModule = -1;
 bool g_hmdUsable = false;
 bool g_hmdOurs = false;
 int32_t g_headsetCode = kNotCalled;
@@ -59,11 +62,10 @@ uint64_t NowUs() { return sceKernelGetProcessTime(); }
 void LogLine(const char* line) { Logf("%s", line); }
 
 // Optional kernel functions are looked up, not linked: linking one that a firmware keeps elsewhere would stop the
-// whole plugin from loading. The handle is libkernel's usual one in PS4 homebrew; if it is wrong, they stay unknown.
+// whole plugin from loading.
 template <class Fn>
 void ResolveKernel(const char* name, Fn& out) {
-    constexpr int32_t kLibkernelHandle = 0x2001;
-    Resolve(kLibkernelHandle, name, out);
+    Resolve(KernelModule(), name, out);
 }
 
 bool EnoughMemoryForDialogs() {
@@ -79,11 +81,14 @@ bool EnoughMemoryForDialogs() {
 
 bool StartHeadsetLibrary() {
     Step("loading libSceHmd");
+    const NewSdkForThisThread asNewApp;
     const int32_t module = LoadSystemLibrary("libSceHmd", config::kSysmoduleHmd);
     if (module < 0) {
         g_headsetCode = module;
         return false;
     }
+    g_hmdModule = module;
+    ShowNewSdkTo("libSceHmd");
     Resolve(module, "sceHmdInitialize", g_hmd.initialize);
     Resolve(module, "sceHmdInitialize315", g_hmd.initialize315);
     Resolve(module, "sceHmdTerminate", g_hmd.terminate);
@@ -118,6 +123,7 @@ void StopHeadsetLibrary() {
 }
 
 const hmd::Api& HeadsetApi() { return g_hmd; }
+int32_t HeadsetModule() { return g_hmdModule; }
 
 Headset ReadHeadset() {
     if (!g_hmdUsable) return Headset::Unknown;

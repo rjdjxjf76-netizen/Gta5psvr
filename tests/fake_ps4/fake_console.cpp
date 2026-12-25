@@ -9,6 +9,8 @@
 #include <mutex>
 #include <thread>
 
+#include "fake_game.hpp"
+
 namespace {
 
 constexpr int32_t Code(uint32_t value) { return static_cast<int32_t>(value); }
@@ -122,11 +124,32 @@ int32_t SendNotification(int32_t device, const uint8_t* request, size_t size, in
 }
 
 int32_t Open(const char* path, int32_t flags, int32_t) {
-    if (flags != (0x1 | 0x8 | 0x200)) Mistake("log file opened with unexpected flags");
+    if (strcmp(path, "/data/GoldHEN/gta5psvr.last") == 0) {  // the crash guard
+        std::lock_guard lock(g_recordMutex);
+        if (flags == 0) return g_record.lastRun.empty() ? kEnoent : 8;
+        if (flags != (0x1 | 0x200 | 0x400)) return Code(0x80020016);
+        g_record.lastRun.clear();
+        return g_scenario.logFolderWritable ? 8 : Code(0x8002000D);
+    }
+    if (flags != 0 && flags != (0x1 | 0x200 | 0x400) && flags != (0x1 | 0x8 | 0x200)) {
+        g_record.mistakes.push_back("file opened with unexpected flags");
+    }
     if (!g_scenario.logFolderWritable) return Code(0x8002000D);
     return strcmp(path, "/data/GoldHEN/gta5psvr.log") == 0 ? 7 : kEnoent;
 }
+int64_t Read(int32_t fd, char* out, size_t size) {
+    if (fd != 8) Mistake("read from a file that is not open");
+    std::lock_guard lock(g_recordMutex);
+    const size_t count = std::min(size, g_record.lastRun.size());
+    memcpy(out, g_record.lastRun.data(), count);
+    return static_cast<int64_t>(count);
+}
 int64_t Write(int32_t fd, const void* data, size_t size) {
+    if (fd == 8) {
+        std::lock_guard lock(g_recordMutex);
+        g_record.lastRun.append(static_cast<const char*>(data), size);
+        return static_cast<int64_t>(size);
+    }
     if (fd != 7) Mistake("write to a file that is not open");
     std::string line(static_cast<const char*>(data), size);
     if (line.empty() || line.back() != '\n') Mistake("log line without a line break");
@@ -453,14 +476,14 @@ int32_t GetSystemStatus(uint8_t* out) {
 
 int32_t SysmoduleLoad(uint16_t id) {
     MaybeHang("sceSysmoduleLoadModule");
-    if (id != 0xD4 && id != 0xEB && id != 0xA4) {
+    if (id != 0xD4 && id != 0xEB && id != 0xA4 && id != 0xED) {
         Mistake("unknown sysmodule id");
         return Code(0x805A1000);
     }
     return 0;
 }
 int32_t SysmoduleLoadInternal(uint32_t id) {
-    if (id != 0x80000018u) {
+    if (id != 0x80000018u && id != 0x8000001Au) {
         Mistake("unknown internal sysmodule id");
         return Code(0x805A1000);
     }
@@ -476,10 +499,6 @@ int32_t GetSoftwareVersion(uint8_t* out) {
     memcpy(out + 0x24, &version, 4);
     return 0;
 }
-int32_t GetSdkVersion(int32_t* out) {
-    *out = 0x02000131;
-    return 0;
-}
 
 template <class Fn>
 void* Ptr(Fn* function) {
@@ -487,7 +506,7 @@ void* Ptr(Fn* function) {
 }
 
 using Exports = std::map<std::string, void*>;
-const std::map<std::string, Exports>& Libraries() {
+const std::map<std::string, Exports>& OwnLibraries() {
     static const std::map<std::string, Exports> libraries = {
         {"libSceSysmodule",
          {{"sceSysmoduleLoadModule", Ptr(SysmoduleLoad)}, {"sceSysmoduleLoadModuleInternal", Ptr(SysmoduleLoadInternal)}}},
@@ -521,6 +540,15 @@ const std::map<std::string, Exports>& Libraries() {
     return libraries;
 }
 
+const std::map<std::string, Exports>& Libraries() {
+    static const std::map<std::string, Exports> libraries = [] {
+        std::map<std::string, Exports> all = OwnLibraries();
+        for (const auto& [name, exports] : GameLibraries()) all[name].insert(exports.begin(), exports.end());
+        return all;
+    }();
+    return libraries;
+}
+
 const char* SandboxWord() { return "qX7vRandom"; }
 
 int32_t LoadStartModule(const char* path, size_t args, const void* argp, uint32_t flags, void* option, void* result) {
@@ -535,6 +563,7 @@ int32_t LoadStartModule(const char* path, size_t args, const void* argp, uint32_
     for (const auto& [library, exports] : Libraries()) {
         if (library == name) {
             g_record.loaded.insert(name);
+            AddLibraryModule(handle, name);
             return handle;
         }
         ++handle;
@@ -547,8 +576,10 @@ int32_t Dlsym(int32_t handle, const char* name, void** out) {
     if (handle == 0x2001) {
         const std::string wanted = name;
         if (wanted == "sceKernelGetSystemSwVersion") *out = Ptr(GetSoftwareVersion);
-        else if (wanted == "sceKernelGetCompiledSdkVersion") *out = Ptr(GetSdkVersion);
+        else if (wanted == "sceKernelGetCompiledSdkVersion") *out = Ptr(FakeSdkVersion);
+        else if (wanted == "sceKernelRead") *out = Ptr(Read);
         else if (wanted == "sceKernelAvailableFlexibleMemorySize") *out = Ptr(AvailableFlexibleMemory);
+        else if (GameKernelFunctions().count(wanted) != 0) *out = GameKernelFunctions().at(wanted);
         else return kEsrch;
         return 0;
     }
@@ -571,7 +602,9 @@ void* ResolveImport(const std::string& name) {
         {"vsnprintf", Ptr(vsnprintf)},
         {"memset", Ptr(memset)},
         {"memcpy", Ptr(memcpy)},
-        {"strcmp", Ptr(strcmp)},
+        {"strcmp", Ptr(static_cast<int (*)(const char*, const char*)>(strcmp))},
+        {"strncmp", Ptr(static_cast<int (*)(const char*, const char*, size_t)>(strncmp))},
+        {"strlen", Ptr(static_cast<size_t (*)(const char*)>(strlen))},
         {"strncpy", Ptr(strncpy)},
         {"__error", Ptr(ErrnoAddress)},
         {"sceKernelUsleep", Ptr(Usleep)},
@@ -597,8 +630,25 @@ void* ResolveImport(const std::string& name) {
 
 }  // namespace
 
+int32_t FakeSdkVersion(int32_t* out) {
+    *out = 0x01760001;  // older than PlayStation VR
+    return 0;
+}
+
 Record RunScenario(const std::string& elfPath, const Scenario& scenario, std::string& error) {
     g_scenario = scenario;
+    g_record.lastRun = scenario.lastRun;
+    PrepareGame({&g_time, &g_scenario, &g_record, &Mistake, [] { return StatusAt(g_time.Now()); },
+                 [](int32_t handle) { return g_hmdOpen && handle == kHeadsetHandle; }});
+    if (scenario.gameRuns) {  // what the game itself depends on is loaded already
+        int32_t handle = 0x20;
+        for (const auto& [library, exports] : Libraries()) {
+            if (library == "libSceVideoOut" || library == "libSceGnmDriver" || library == "libScePad") {
+                AddLibraryModule(handle, library);
+            }
+            ++handle;
+        }
+    }
     g_commonStarted = scenario.commonDialogStartedByGame;
     if (scenario.gameOwnsMessageLibrary) g_box.status = 1;
 
@@ -617,9 +667,11 @@ Record RunScenario(const std::string& elfPath, const Scenario& scenario, std::st
         error = "plugin_load reported a failure";
         return {};
     }
+    StartGame();
     const bool ended = g_time.RunUntil(scenario.runForUs);
 
     std::lock_guard lock(g_recordMutex);
+    FinishGame();
     g_record.allThreadsEnded = ended;
     if (ended) {
         if (g_hmdStarted) g_record.mistakes.push_back("libSceHmd left initialized");
