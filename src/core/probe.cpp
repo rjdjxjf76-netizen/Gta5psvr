@@ -71,6 +71,22 @@ DeviceInfo DecodeDeviceInfo(const uint8_t* buffer, size_t size, int32_t result) 
     return info;
 }
 
+Headset HeadsetFromInfo(const DeviceInfo& info) {
+    if (info.result != 0 || !info.valid) return Headset::Unknown;
+    switch (info.status) {
+        case 0:
+            return Headset::Ready;
+        case 1:
+            return Headset::NotReady;
+        case 2:
+            return Headset::NotDetected;
+        case 3:
+            return Headset::UsbUnplugged;
+        default:
+            return Headset::Unknown;
+    }
+}
+
 ProbeReport RunHmdProbe(const hmd::Api& api, int32_t userId) {
     ProbeReport report;
     report.apiComplete = HasRequiredFunctions(api);

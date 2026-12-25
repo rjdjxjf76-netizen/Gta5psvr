@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import struct
 import sys
@@ -28,9 +30,28 @@ def sample(attribute=0x00000802):
 
 
 class SfoTests(unittest.TestCase):
+    def test_require_sets_both_bits(self):
+        after = sfo.with_bits(sample(), sfo.COMMANDS["require"])
+        self.assertEqual(sfo.read_attribute(after), 0x04004802)
+
+    def test_command_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "param.sfo")
+            with open(path, "wb") as handle:
+                handle.write(sample())
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(sfo.main(["tool", "show", path]), 0)
+                self.assertEqual(sfo.main(["tool", "require", path]), 0)
+                self.assertEqual(sfo.main(["tool", "require", path]), 0)
+                self.assertEqual(sfo.main(["tool", "nonsense", path]), 2)
+            self.assertIn("supported: no", output.getvalue())
+            self.assertIn("already set", output.getvalue())
+            with open(path, "rb") as handle:
+                self.assertEqual(sfo.read_attribute(handle.read()), 0x04004802)
+
     def test_sets_only_the_bit(self):
         before = sample()
-        after = sfo.with_psvr_bit(before)
+        after = sfo.with_bits(before)
         self.assertEqual(sfo.read_attribute(after), 0x00004802)
         self.assertEqual(len(after), len(before))
         self.assertEqual(sum(a != b for a, b in zip(before, after)), 1)

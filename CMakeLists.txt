@@ -16,3 +16,11 @@ endif()
 
 enable_testing()
 add_test(NAME probe_tests COMMAND probe_tests)
+
+# Runs the compiled PS4 plugin itself against a fake console:  ./fake_ps4 ../out/gta5psvr.elf
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+    find_package(Threads REQUIRED)
+    add_executable(fake_ps4 tests/fake_ps4/main.cpp tests/fake_ps4/fake_console.cpp tests/fake_ps4/elf_image.cpp)
+    target_link_libraries(fake_ps4 PRIVATE Threads::Threads)
+    target_compile_options(fake_ps4 PRIVATE -Wall -Wextra)
+endif()

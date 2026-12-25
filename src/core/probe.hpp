@@ -43,6 +43,10 @@ struct ProbeReport {
 
 [[nodiscard]] DeviceInfo DecodeDeviceInfo(const uint8_t* buffer, size_t size, int32_t result);
 
+enum class Headset { Unknown, Ready, NotReady, NotDetected, UsbUnplugged };
+
+[[nodiscard]] Headset HeadsetFromInfo(const DeviceInfo& info);
+
 // Initializes, queries, opens, queries, then releases everything it acquired.
 [[nodiscard]] ProbeReport RunHmdProbe(const hmd::Api& api, int32_t userId);
 

@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Show or set the "PSVR supported" bit in a PS4 param.sfo.
+"""Show or set the PSVR bits in a PS4 param.sfo.
 
-The bit (ATTRIBUTE 0x00004000) is documented on psdevwiki.com/ps4/Param.sfo.
-`set` writes <file>.bak first and never overwrites an existing backup.
+Both ATTRIBUTE bits are documented on psdevwiki.com/ps4/Param.sfo:
+  0x00004000  PSVR supported
+  0x04000000  PSVR required: the PS4 itself asks for the headset when the app starts
+              (reported by the ALVR-PS4 project for its own app)
+Changing the file writes <file>.bak first and never overwrites an existing backup.
 
-    python sfo_vr_flag.py show param.sfo
-    python sfo_vr_flag.py set  param.sfo
+    python sfo_vr_flag.py show    param.sfo
+    python sfo_vr_flag.py set     param.sfo    supported
+    python sfo_vr_flag.py require param.sfo    supported + required
 """
 import os
 import struct
 import sys
 
 PSVR_SUPPORTED = 0x00004000
+PSVR_REQUIRED = 0x04000000
+COMMANDS = {"show": 0, "set": PSVR_SUPPORTED, "require": PSVR_SUPPORTED | PSVR_REQUIRED}
 MAGIC = b"\x00PSF"
 FORMAT_INT32 = 0x0404
 HEADER = struct.Struct("<4sIIII")  # magic, version, key table, data table, entry count
@@ -61,18 +67,18 @@ def read_attribute(data):
     return struct.unpack_from("<I", data, find_attribute(data))[0]
 
 
-def with_psvr_bit(data):
+def with_bits(data, bits=PSVR_SUPPORTED):
     offset = find_attribute(data)
     out = bytearray(data)
-    struct.pack_into("<I", out, offset, read_attribute(data) | PSVR_SUPPORTED)
+    struct.pack_into("<I", out, offset, read_attribute(data) | bits)
     return bytes(out)
 
 
-def set_file(path):
-    """Set the bit. Returns False when it was already set and nothing was written."""
+def set_file(path, bits=PSVR_SUPPORTED):
+    """Set the bits. Returns False when they were already set and nothing was written."""
     with open(path, "rb") as handle:
         original = handle.read()
-    patched = with_psvr_bit(original)
+    patched = with_bits(original, bits)
     if patched == original:
         return False
     with open(path + ".bak", "xb") as handle:  # fails if a backup already exists
@@ -90,18 +96,19 @@ def set_file(path):
 
 
 def main(argv):
-    if len(argv) != 3 or argv[1] not in ("show", "set"):
+    if len(argv) != 3 or argv[1] not in COMMANDS:
         print(__doc__)
         return 2
-    command, path = argv[1], argv[2]
+    bits, path = COMMANDS[argv[1]], argv[2]
     try:
         with open(path, "rb") as handle:
             before = read_attribute(handle.read())
-        state = "set" if before & PSVR_SUPPORTED else "not set"
-        print(f"ATTRIBUTE = 0x{before:08x}, PSVR supported: {state}")
-        if command == "set":
-            if set_file(path):
-                print(f"ATTRIBUTE = 0x{before | PSVR_SUPPORTED:08x}, backup at {path}.bak")
+        supported = "yes" if before & PSVR_SUPPORTED else "no"
+        required = "yes" if before & PSVR_REQUIRED else "no"
+        print(f"ATTRIBUTE = 0x{before:08x}, PSVR supported: {supported}, required: {required}")
+        if bits:
+            if set_file(path, bits):
+                print(f"ATTRIBUTE = 0x{before | bits:08x}, backup at {path}.bak")
             else:
                 print("already set, nothing written")
     except FileExistsError:
