@@ -39,6 +39,8 @@ struct Kernel {
     int32_t (*getSdkVersion)(int32_t* version);
     void* (*threadSelf)();
     int32_t (*sync)(int32_t file);
+    int32_t (*installHandler)(int32_t signal, void (*handler)(int32_t signal, void* context));
+    int32_t (*removeHandler)(int32_t signal);
     int64_t (*read)(int32_t file, void* out, size_t size);
 };
 
@@ -74,13 +76,17 @@ struct Module {
 struct PointerSwap {
     const char* name;
     void* from;
-    void* to;
+    void* to;  // null = only count
     int slots;  // how many copies of the pointer were replaced
 };
 
 // Replaces function pointers in a module's writable data. That is where a module keeps the addresses of the
 // functions it imports, so this redirects that module's calls, and nobody else's, without patching any code.
-int SwapPointers(const Module& module, PointerSwap* swaps, size_t count);
+// `limit`: how much of each segment to look at, in bytes.
+int SwapPointers(const Module& module, PointerSwap* swaps, size_t count, size_t limit = 64 * 1024 * 1024);
+
+// "libSceHmd.sprx+0x1234", or "?" for an address in no module.
+void NameAddress(const void* address, char* out, size_t size);
 
 // A short critical section. Waits by sleeping, so a low-priority holder always gets to finish.
 class Lock {

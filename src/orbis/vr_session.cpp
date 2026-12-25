@@ -140,7 +140,14 @@ void Present(const GameFlip& flip) {
         return;
     }
     bool looked = false, marked = false;
+    static uint32_t told = 0;
+    const bool tell = told < 5;  // the first few pictures step by step, never every frame
+    if (tell) {
+        ++told;
+        Logf("picture: buffer %d at %p, giving it to the headset", static_cast<int>(flip.buffer), buffer.address);
+    }
     const int32_t result = Show(flip, buffer, looked, marked);
+    if (tell) Logf("picture: 0x%x", static_cast<unsigned>(result));
     Guard guard(g_statsLock);
     if (result < 0) {
         ++g_stats.refused;
@@ -272,6 +279,11 @@ void TryScripts(ScriptStart& scripts, uint64_t now) {
 }
 
 }  // namespace
+
+void DescribePictures(char* out, size_t size) {
+    snprintf(out, size, "pictures %u shown, %u refused (0x%x), %u unusable, thread %d", g_stats.shown, g_stats.refused,
+             static_cast<unsigned>(g_stats.lastError), g_stats.unusable, g_threadState);
+}
 
 SessionEnd RunSession(const SessionOptions& options, Failure& failure) {
     VideoState video;

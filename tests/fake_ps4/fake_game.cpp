@@ -1336,6 +1336,16 @@ void* FakeSelf() {
     return &self;
 }
 int32_t FakeSync(int32_t) { return 0; }
+void (*g_handlers[32])(int32_t, void*);
+int32_t InstallHandler(int32_t signal, void (*handler)(int32_t, void*)) {
+    if (g_handlers[signal] != nullptr) return Code(0x80020023);
+    g_handlers[signal] = handler;
+    return 0;
+}
+int32_t RemoveHandler(int32_t signal) {
+    g_handlers[signal] = nullptr;
+    return 0;
+}
 
 const std::map<std::string, void*>& GameKernelFunctions() {
     static const std::map<std::string, void*> functions = {
@@ -1358,6 +1368,8 @@ const std::map<std::string, void*>& GameKernelFunctions() {
         {"sceKernelReadTsc", Ptr(FakeTsc)},
         {"scePthreadSelf", Ptr(FakeSelf)},
         {"sceKernelFsync", Ptr(FakeSync)},
+        {"sceKernelInstallExceptionHandler", Ptr(InstallHandler)},
+        {"sceKernelRemoveExceptionHandler", Ptr(RemoveHandler)},
     };
     return functions;
 }
@@ -1438,6 +1450,26 @@ void AddLibraryModule(int32_t handle, const std::string& name) {
 
 void StartGame() {
     if (!c.scenario->gameRuns) return;
+    if (c.scenario->crashAtUs != kNever) {
+        Spawn([] {
+            c.time->Sleep(c.scenario->crashAtUs - Now());
+            uint8_t context[0x500] = {};
+            const uint64_t address = 0x1234, code = 0xD8F489, value = 0xD00010;
+            uint64_t stack[300] = {};
+            stack[2] = value;
+            {
+                std::lock_guard lock(g_mutex);
+                Know(stack, sizeof(stack), 3);
+            }
+            const uint64_t top = reinterpret_cast<uint64_t>(stack);
+            memcpy(context + 0xC8, &address, 8);
+            memcpy(context + 0xE0, &code, 8);
+            memcpy(context + 0xF8, &top, 8);
+            if (g_handlers[11] == nullptr) c.mistake("no crash handler");
+            else g_handlers[11](11, context);
+            if (g_handlers[11] != nullptr) c.mistake("the crash handler stayed, so the game would never end");
+        });
+    }
     Spawn(VideoThread);
     Spawn(GpuThread);
     Spawn(CompositorThread);

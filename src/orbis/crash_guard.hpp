@@ -28,6 +28,10 @@ struct LogTail {
     bool found = false;
     char step[96] = {};
     char line[128] = {};
+    char crash[128] = {};  // what the crash handler wrote
+    static constexpr int kLines = 8;
+    char lines[kLines][60] = {};  // the last ones, oldest first from `next`
+    int next = 0;
 };
 [[nodiscard]] LogTail ReadLogTail();
 

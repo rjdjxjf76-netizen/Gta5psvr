@@ -91,7 +91,7 @@ void ExpectVr(const Record& r, const Scenario& s) {
     EXPECT(r.headsetPasses > 100);
     EXPECT(r.submitDones + 2 >= r.gameFrames);
     EXPECT(r.flipEventsSeen <= r.gameFrames + 20);  // the compositor's flips are none of the game's business
-    EXPECT(r.log.size() < 260);  // nothing is logged per frame
+    EXPECT(r.log.size() < 420);  // nothing is logged per frame
     EXPECT(CountPopups(r, "gta5psvr check: ") == 1);
 }
 
@@ -548,7 +548,7 @@ std::vector<Case> AllCases() {
             EXPECT(r.screens.size() == 1);
             EXPECT(Screen(r, 0)->kind == "official" && Screen(r, 0)->closedUs == kNever);
             EXPECT(r.popups.size() == 2);
-            EXPECT(r.log.size() < 200);  // no line per frame
+            EXPECT(r.log.size() < 320);  // no line per frame
         });
 
     add("player leaves our own box up for two hours",
@@ -559,7 +559,7 @@ std::vector<Case> AllCases() {
         [](const Record& r) {
             EXPECT(r.screens.size() == 1 && Screen(r, 0)->closedUs == kNever);
             EXPECT(r.popups.size() == 2);
-            EXPECT(r.log.size() < 200);
+            EXPECT(r.log.size() < 320);
         });
 
     for (const char* function : {"sceKernelLoadStartModule", "sceSysmoduleLoadModule", "sceHmdInitialize",
@@ -867,14 +867,16 @@ std::vector<Case> AllCases() {
           });
     // Safe mode: the game must not be touched in any way.
     const auto expectSafe = [](const Record& r, const Scenario& s, const char* text) {
-        ExpectTv(r, s, text);
-        EXPECT(r.screens.size() == 1 && r.pictures.empty() && r.headsetOpens == 0);
+        ExpectTv(r, s, "");
+        EXPECT(Has(r.screens[0].text, text) && Has(r.screens[0].text, "reg 1 flip 1/1/1/1 wait 1"));
+        EXPECT(r.screens.size() == (s.oldLog.empty() ? 1u : 3u) && r.pictures.empty() && r.headsetOpens == 0);
         EXPECT(r.loaded.count("libSceHmd") == 0 && r.loaded.count("libSceVrTracker") == 0);
         EXPECT(r.lastRun == s.lastRun);
-        for (const std::string& line : r.log) EXPECT(!Has(line, "hooks:") && !Has(line, " MB of "));
+        for (const std::string& line : r.log) EXPECT(!Has(line, "] hooks:") && !Has(line, "] memory: 72"));
     };
     const std::string crashed = "==== gta5psvr 0.06: plugin_load reached ====\nhooks: eboot.bin, 3 segments\n"
-                                "step: starting head tracking\ntracker start on pipe 4 queue 4: 0x0\n";
+                                "step: starting head tracking\ncall a\ncall b\ntracker start on pipe 4 queue 4: 0x0\n"
+                                "==== gta5psvr 0.07: plugin_load reached ====\ntelling: Last log lines|hooks: x|step: y\n";
     for (const char* record : {"Mstarting the game\n", "Tstarting head tracking\n", "Dstarting the headset compositor\n",
                                "Shooking up the game camera\n"}) {
         addVr("safe after a crash", [&](Scenario& s) {
@@ -894,6 +896,28 @@ std::vector<Case> AllCases() {
               s.oldLog = crashed + "==== gta5psvr 0.07: plugin_load reached ====\nVR off\nfinished\n" + std::string(9000, 'x') + "\n";
           },
           [=](const Record& r, const Scenario& s) { expectSafe(r, s, "Step: starting head tracking"); });
+    addVr("the crash handler names the place", [](Scenario& s) { s.crashAtUs = 40 * kSecond; },
+          [](const Record& r, const Scenario& s) {
+              ExpectVr(r, s);
+              int signal = 0, from = 0, beats = 0;
+              for (const std::string& line : r.log) {
+                  signal += Has(line, "CRASH signal 11 at eboot.bin+0x98f489 (0xd8f489), address 0x1234") ? 1 : 0;
+                  from += Has(line, "CRASH from eboot.bin+0x900010") ? 1 : 0;
+                  beats += Has(line, "beat: flips") ? 1 : 0;
+              }
+              EXPECT(signal == 1 && from == 1 && beats > 40);
+          });
+    addVr("a crash line is shown first",
+          [&](Scenario& s) {
+              s.oldLog = "[0.001] ==== gta5psvr 0.08: plugin_load reached ====\n[0.010] hooks: eboot.bin\n[1.0] title=x\n"
+                         "[12.000] step: starting\n[12.100] CRASH signal 11 at libSceHmd.sprx+0x10 (0x1), address 0x0\n"
+                         "[12.200] CRASH from x\n";
+              s.vrSwitch = false;
+          },
+          [=](const Record& r, const Scenario& s) {
+              expectSafe(r, s, "CRASH signal 11 at libSceHmd.sprx+0x10");
+              EXPECT(Has(r.screens.back().text, "CRASH from x"));
+          });
     addVr("safe by default", [](Scenario& s) { s.vrSwitch = false; },
           [=](const Record& r, const Scenario& s) { expectSafe(r, s, "No crash record"); });
     return cases;

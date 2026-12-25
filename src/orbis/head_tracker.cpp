@@ -132,11 +132,13 @@ int32_t StartCamera() {
     const int32_t attached = c_isAttached != nullptr ? c_isAttached(0) : 1;
     Logf("camera attached: 0x%x", static_cast<unsigned>(attached));
     if (attached != 1) return config::kErrNoCamera;
+    Calling("sceCameraOpen");
     const int32_t handle = c_open(0xFF, 0, 0, nullptr);
     Logf("camera open: 0x%x", static_cast<unsigned>(handle));
     if (handle < 0) return handle;
 
     uint32_t configuration[0x68 / 4] = {0x68, 4};  // type 4 goes with tracker profile 0
+    Calling("sceCameraSetConfig");
     int32_t result = c_setConfig(handle, configuration);
     Logf("camera configuration: 0x%x", static_cast<unsigned>(result));
     if (result >= 0) {
@@ -149,6 +151,7 @@ int32_t StartCamera() {
             uint32_t size, formatLevel[2];
             void* option;
         } start = {0x18, {0xF, 0xF}, nullptr};
+        Calling("sceCameraStart");
         result = c_start(handle, &start);
         Logf("camera start: 0x%x", static_cast<unsigned>(result));
     }
@@ -171,6 +174,7 @@ void* TrackThread(void*) {
             memcpy(submit.frame, head, sizeof(head));
             if (c_getFrame(g_camera, submit.frame) == 0) {
                 submit.size = sizeof(submit);
+                if (frames == 0) Calling("sceVrTrackerGpuSubmit");
                 const int32_t result = t_gpuSubmit(&submit);
                 if (result == kSameCameraFrame) {
                     sceKernelUsleep(1000);
@@ -182,6 +186,7 @@ void* TrackThread(void*) {
                 }
                 if (result == 0) {
                     const SmallParam param = {sizeof(SmallParam), {}};
+                    if (frames == 0) Calling("sceVrTrackerGpuWait, CpuProcess");
                     if (t_gpuWait(&param) == 0) (void)t_cpuProcess(&param);
                     if (++frames == 1) Logf("tracker: first camera frame processed");
                     continue;
@@ -252,6 +257,7 @@ bool StartTracker(int32_t headset, Failure& failure) {
     query.calibration.pad = query.calibration.move = 1;
     MemoryAnswer need = {};
     need.size = sizeof(need);
+    Calling("sceVrTrackerQueryMemory");
     int32_t result = t_queryMemory(&query, &need);
     Logf("tracker memory: 0x%x onion 0x%x garlic 0x%x work 0x%x", static_cast<unsigned>(result),
          static_cast<unsigned>(need.onionSize), static_cast<unsigned>(need.garlicSize),
@@ -281,11 +287,13 @@ bool StartTracker(int32_t headset, Failure& failure) {
     PickComputeQueue(setup.computePipe, setup.computeQueue);
 
     Step("starting head tracking");
+    Calling("sceVrTrackerInit");
     result = t_init(&setup);
     Logf("tracker start on pipe %u queue %u: 0x%x", static_cast<unsigned>(setup.computePipe),
          static_cast<unsigned>(setup.computeQueue), static_cast<unsigned>(result));
     if (result < 0) return fail("tracker start", result);
     g_initialized = true;
+    Calling("sceVrTrackerRegisterDevice");
     result = t_register(kHeadset, headset);
     Logf("tracker headset: 0x%x", static_cast<unsigned>(result));
     if (result < 0) return fail("tracker headset", result);

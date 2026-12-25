@@ -11,6 +11,7 @@
 #include "connect_screen.hpp"
 #include "console.hpp"
 #include "crash_guard.hpp"
+#include "crash_handler.hpp"
 #include "game_hooks.hpp"
 #include "game_video.hpp"
 #include "io.hpp"
@@ -28,7 +29,7 @@ extern "C" {
 GVR_PUBLIC const char* g_pluginName = "gta5psvr";
 GVR_PUBLIC const char* g_pluginDesc = "GTA V in PlayStation VR";
 GVR_PUBLIC const char* g_pluginAuth = "kole";
-GVR_PUBLIC uint32_t g_pluginVersion = 0x00000007;  // 0.07
+GVR_PUBLIC uint32_t g_pluginVersion = 0x00000008;  // 0.08
 
 GVR_PUBLIC int32_t plugin_load(int32_t argc, const char* argv[]);
 GVR_PUBLIC int32_t plugin_unload(int32_t argc, const char* argv[]);
@@ -108,7 +109,12 @@ bool CheckRunningGame() {
 
 // A box if the system allows one, a popup otherwise.
 void Tell(const char* text) {
-    Logf("telling: %s", text);
+    // On one line: a quoted log line must not look like one of this run's own when the log is read again.
+    char flat[256];
+    size_t length = 0;
+    for (; text[length] != '\0' && length + 1 < sizeof(flat); ++length) flat[length] = text[length] == '\n' ? '|' : text[length];
+    flat[length] = '\0';
+    Logf("telling: %s", flat);
     if (!gvr::ShowNotice(Host(), text)) Notify(text);
 }
 
@@ -205,16 +211,32 @@ gvr::ConnectOutcome Connect(int32_t userId) {
 
 // Safe mode only shows what the last VR attempt was doing. No headset, no hooks, no memory taken.
 void ReportOnly() {
+    LogSystem();
+    char calls[96];
+    Step("looking at the game's calls");
+    ScanGameCalls(calls, sizeof(calls));
+    const unsigned freeMegabytes = FreeDirectMegabytes();
+    Logf("scan: %s, %u MB free", calls, freeMegabytes);
     StartDialogLibraries();
+
+    const bool record = g_lastRun.stage != Stage::None;
+    const bool crashed = record || g_logTail.found;
     char text[256];
-    if (g_lastRun.stage == Stage::None && !g_logTail.found) {
-        snprintf(text, sizeof(text), "gta5psvr 0.07: VR is off in this build.\n\nNo crash record was found.");
+    if (!crashed) {
+        snprintf(text, sizeof(text), "gta5psvr 0.08: VR is off in this build.\n\nNo crash record was found.\n\n%s\nFree: %u MB",
+                 calls, freeMegabytes);
     } else {
-        const bool record = g_lastRun.stage != Stage::None;
-        snprintf(text, sizeof(text), "gta5psvr 0.07: VR is off after the crash.\n\nStage: %c\nStep: %.70s\nLast line: %.90s",
-                 static_cast<char>(g_lastRun.stage), record ? g_lastRun.step : g_logTail.step, g_logTail.line);
+        snprintf(text, sizeof(text), "gta5psvr 0.08: VR is off after the crash.\nStage: %c\nStep: %.50s\n%.90s\n%.48s, %u MB",
+                 static_cast<char>(g_lastRun.stage), record ? g_lastRun.step : g_logTail.step,
+                 g_logTail.crash[0] != '\0' ? g_logTail.crash : g_logTail.line, calls, freeMegabytes);
     }
     Tell(text);
+    for (int page = 0; g_logTail.found && page < 2; ++page) {
+        const auto line = [&](int i) { return g_logTail.lines[(g_logTail.next + page * 4 + i) % LogTail::kLines]; };
+        if (line(3)[0] == '\0') continue;
+        snprintf(text, sizeof(text), "Last log lines %d/2\n%s\n%s\n%s\n%s", page + 1, line(0), line(1), line(2), line(3));
+        Tell(text);
+    }
     Logf("finished");
 }
 
@@ -260,7 +282,15 @@ void* MainThread(void*) {
 // Says on screen where the main thread is stuck, since a blocked system call cannot report itself.
 void* WatchThread(void*) {
     gvr::StepWatch watch(config::kStuckAfterUs);
+    uint32_t beats = 0;
     while (__atomic_load_n(&g_done, __ATOMIC_ACQUIRE) == 0 && SleepSeconds(1)) {
+        // Tells a frozen game from a frozen headset or a sudden end: every second at first, then every minute.
+        if (g_vrAllowed && (++beats < 90 || beats % 60 == 0)) {
+            char flips[200], pictures[120];
+            DescribeFlips(flips, sizeof(flips));
+            DescribePictures(pictures, sizeof(pictures));
+            Logf("beat: %s | %s | %s", flips, pictures, StepName());
+        }
         if (!watch.Update(StepNumber(), sceKernelGetProcessTime())) continue;
         char text[160];
         snprintf(text, sizeof(text), "gta5psvr: STUCK while %s", StepName());
@@ -278,15 +308,17 @@ int32_t plugin_load(int32_t, const char*[]) {
     if (!__atomic_compare_exchange_n(&g_loaded, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
 
     Notify("made by kole");
-    Logf("==== gta5psvr 0.07: plugin_load reached ====");  // proof of loading, even if the popup is missed
+    Logf("==== gta5psvr 0.08: plugin_load reached ====");  // proof of loading, even if the popup is missed
     if (!CheckRunningGame()) return 0;
 
+    SetLogSync(GetKernel().sync);
     g_lastRun = ReadLastRun();
     g_logTail = ReadLogTail();
     g_vrAllowed = g_lastRun.stage == Stage::None && VrSwitchedOn();
     Logf("VR %s, last run: stage %c %s", g_vrAllowed ? "on" : "off", static_cast<char>(g_lastRun.stage), g_lastRun.step);
     if (g_vrAllowed) {
         // This has to happen before the game runs: it takes its memory and opens its screen first thing.
+        InstallCrashHandler();
         EnterStage(Stage::Reserve);
         NoteStep("starting the game with memory set aside");
         ReserveVrMemory();

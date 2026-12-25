@@ -1,6 +1,7 @@
 #include "game_video.hpp"
 
 #include <orbis/libkernel.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "config.hpp"
@@ -594,6 +595,18 @@ void CompleteFlip() {
     if (!g_taken) return;
     g_flips.Complete(sceKernelGetProcessTime(), Tsc());
     TriggerFlipEvents(g_flips.status().argument);
+}
+
+void DescribeFlips(char* out, size_t size) {
+    const uint64_t now = sceKernelGetProcessTime();
+    const uint64_t last = __atomic_load_n(&g_state.lastFlipUs, __ATOMIC_RELAXED);
+    volatile uint64_t* const label = g_label;
+    snprintf(out, size, "flips %llu, last %llu ms ago, %s, frames to GPU %llu, done %llu, waiting %d, tick %u",
+             static_cast<unsigned long long>(__atomic_load_n(&g_state.flips, __ATOMIC_RELAXED)),
+             static_cast<unsigned long long>(last == 0 || last > now ? 0 : (now - last) / 1000),
+             g_taken ? "to headset" : "to TV", static_cast<unsigned long long>(g_submitted),
+             static_cast<unsigned long long>(label == nullptr ? 0 : *label), static_cast<int>(g_flips.status().pending),
+             static_cast<unsigned>(g_scriptTick));
 }
 
 void NoteScriptTick(uint32_t tick) { __atomic_store_n(&g_scriptTick, tick, __ATOMIC_RELAXED); }

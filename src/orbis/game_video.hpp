@@ -52,6 +52,9 @@ void CompleteFlip();
 // Told by the script side, so that a picture can be matched with the tick that drew it.
 void NoteScriptTick(uint32_t tick);
 
+// For the log. Takes no lock, so it works while another thread is stuck.
+void DescribeFlips(char* out, size_t size);
+
 inline constexpr size_t kFlipGpuMemory = 4096;
 
 }  // namespace gvr::orbis

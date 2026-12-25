@@ -29,6 +29,9 @@ template <class Fn>
 // At load, before the game runs. Logs what was found.
 void InstallGameHooks();
 
+// Changes nothing: counts how often the game's program holds the address of each call, for the crash report.
+void ScanGameCalls(char* summary, size_t size);
+
 // Redirected system functions are also called by other system libraries, and those must get the real thing. Every
 // replacement starts with GVR_GAME_ONLY(the original call).
 [[nodiscard]] bool CalledByGame(const void* returnAddress);

@@ -114,6 +114,7 @@ struct Scenario {
 
     std::string lastRun;  // what the crash guard's file says at the start
     std::string oldLog;   // the log as earlier runs left it
+    uint64_t crashAtUs = kNever;  // the game's crash signal arrives
     bool vrSwitch = true;  // gta5psvr.vr exists
 };
 

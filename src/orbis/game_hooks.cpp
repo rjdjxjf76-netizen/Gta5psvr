@@ -1,5 +1,8 @@
 #include "game_hooks.hpp"
 
+#include <stdio.h>
+#include <string.h>
+
 #include "game_pad.hpp"
 #include "game_video.hpp"
 #include "io.hpp"
@@ -82,6 +85,36 @@ void InstallGameHooks() {
     }
     Logf("hooks: %d pointers replaced", replaced);
     if (!VideoHooksFound() && game.segmentCount > 0) RedirectFunctions(game, sources, count);
+}
+
+void ScanGameCalls(char* summary, size_t size) {
+    snprintf(summary, size, "game not found");
+    Module game;
+    if (!FindGameModule(game)) return;
+    PointerSwap swaps[40];
+    size_t count = 0;
+    const HookList lists[] = {VideoHooks(), PadHooks(), MemoryHooks()};
+    for (const HookList& list : lists) {
+        for (size_t i = 0; i < list.count && count < 40; ++i) {
+            const GameHook& hook = list.hooks[i];
+            Module library;
+            void* address = nullptr;
+            if (hook.library[3] == 'k') Resolve(KernelModule(), hook.name, address);
+            else if (FindModule(hook.library, library)) Resolve(library.handle, hook.name, address);
+            if (address != nullptr) swaps[count++] = {hook.name, address, nullptr, 0};
+        }
+    }
+    (void)SwapPointers(game, swaps, count, 8 * 1024 * 1024);
+    const auto found = [&](const char* name) {
+        for (size_t i = 0; i < count; ++i) {
+            if (strcmp(swaps[i].name, name) == 0) return swaps[i].slots;
+        }
+        return -1;
+    };
+    for (size_t i = 0; i < count; ++i) Logf("scan: %s %d", swaps[i].name, swaps[i].slots);
+    snprintf(summary, size, "reg %d flip %d/%d/%d/%d wait %d", found("sceVideoOutRegisterBuffers"),
+             found("sceGnmSubmitAndFlipCommandBuffers"), found("sceGnmSubmitAndFlipCommandBuffersForWorkload"),
+             found("sceGnmRequestFlipAndSubmitDone"), found("sceVideoOutSubmitFlip"), found("sceKernelWaitEqueue"));
 }
 
 }  // namespace gvr::orbis

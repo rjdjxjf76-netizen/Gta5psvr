@@ -50,6 +50,11 @@ struct LogReader {
         risky = finished = false;
     }
     void Line(const char* text) {
+        if (text[0] == '[') {  // time stamp
+            size_t end = 0;
+            while (text[end] != '\0' && text[end] != ']') ++end;
+            if (text[end] == ']' && text[end + 1] == ' ') text += end + 2;
+        }
         if (strncmp(text, "==== ", 5) == 0) {
             EndRun();
             return;
@@ -58,7 +63,10 @@ struct LogReader {
         if (strncmp(text, "hooks:", 6) == 0) risky = true;
         if (strcmp(text, "finished") == 0) finished = true;
         if (strncmp(text, "step: ", 6) == 0) snprintf(current.step, sizeof(current.step), "%s", text + 6);
+        if (strncmp(text, "CRASH signal", 12) == 0) snprintf(current.crash, sizeof(current.crash), "%s", text);
         snprintf(current.line, sizeof(current.line), "%s", text);
+        snprintf(current.lines[current.next], sizeof(current.lines[0]), "%s", text);
+        current.next = (current.next + 1) % LogTail::kLines;
     }
 };
 

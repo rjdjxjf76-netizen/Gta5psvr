@@ -123,6 +123,7 @@ int32_t ConfigureRate(uint64_t rate) {
     mode.size = sizeof(mode);
     mode.refreshRate = rate;
     mode.resolution = kVrResolutions;
+    Calling("sceVideoOutConfigureOutputMode_");
     int32_t result = f.configureMode(g_video, 0, &mode, nullptr, sizeof(mode), 0x10);
     Logf("output mode %llu: 0x%x", static_cast<unsigned long long>(rate), static_cast<unsigned>(result));
     if (result < 0) {
@@ -185,6 +186,7 @@ int32_t RegisterVrBuffers() {
     attribute.pitch = 1920;
     attribute.option = 7;  // SCE_VIDEO_OUT_BUFFER_ATTRIBUTE_OPTION_VR
     const NewSdkForThisThread asNewApp("libSceVideoOut");
+    Calling("sceVideoOutRegisterBuffers");
     const int32_t group = f.registerBuffers(g_video, first, buffers, 2, &attribute);
     Logf("VR buffers at slot %d: 0x%x", static_cast<int>(first), static_cast<unsigned>(group));
     if (group >= 0) g_firstSlot = first;
@@ -209,6 +211,7 @@ int32_t InitializeCompositor() {
     int32_t result = -1;
     constexpr uint32_t kTypes[] = {1, 2, 0};  // its meaning is not known; 1 is what works for ALVR-PS4
     for (const uint32_t type : kTypes) {
+        Calling("sceHmdReprojectionInitialize");
         result = f.initialize(&setup, type, nullptr);
         Logf("compositor type %u on pipe %u queue %u: 0x%x", static_cast<unsigned>(type),
              static_cast<unsigned>(setup.computePipe), static_cast<unsigned>(setup.computeQueue),
@@ -260,6 +263,7 @@ bool StartDisplay(int32_t headsetModule, int32_t videoHandle, Failure& failure) 
     g_initialized = true;
 
     Step("giving the headset its buffers");
+    Calling("sceHmdReprojectionSetDisplayBuffers");
     result = f.setBuffers(g_video, g_firstSlot, g_firstSlot + 1, nullptr);
     Logf("compositor buffers: 0x%x", static_cast<unsigned>(result));
     if (result != 0) return fail("VR display buffers", result);
@@ -269,8 +273,11 @@ bool StartDisplay(int32_t headsetModule, int32_t videoHandle, Failure& failure) 
 
 void StopDisplay() {
     if (g_initialized) {
+        Calling("sceHmdReprojectionStop");
         const int32_t stopped = f.stop();
+        Calling("sceHmdReprojectionUnsetDisplayBuffers");
         const int32_t unset = g_buffersSet ? f.unsetBuffers() : 0;
+        Calling("sceHmdReprojectionFinalize");
         const int32_t finalized = f.finalize();
         Logf("compositor stopped: 0x%x 0x%x 0x%x", static_cast<unsigned>(stopped), static_cast<unsigned>(unset),
              static_cast<unsigned>(finalized));

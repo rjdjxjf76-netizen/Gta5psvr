@@ -1,5 +1,6 @@
 #include "kernel.hpp"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "config.hpp"
@@ -89,6 +90,8 @@ const Kernel& GetKernel() {
     Resolve(m, "scePthreadSelf", k.threadSelf);
     Resolve(m, "sceKernelFsync", k.sync);
     Resolve(m, "sceKernelRead", k.read);
+    Resolve(m, "sceKernelInstallExceptionHandler", k.installHandler);
+    Resolve(m, "sceKernelRemoveExceptionHandler", k.removeHandler);
     return k;
 }
 
@@ -148,7 +151,7 @@ bool Readable(const void* address, size_t size) {
     return true;
 }
 
-int SwapPointers(const Module& module, PointerSwap* swaps, size_t count) {
+int SwapPointers(const Module& module, PointerSwap* swaps, size_t count, size_t most) {
     const Kernel& k = GetKernel();
     if (k.protect == nullptr) return 0;
     uint64_t lowest = UINT64_MAX, highest = 0;
@@ -163,14 +166,13 @@ int SwapPointers(const Module& module, PointerSwap* swaps, size_t count) {
     // The import table is one block near the start of the data. Reading further than needed would touch the game's
     // zeroed memory for nothing.
     constexpr size_t kAfterLastHit = 1024 * 1024;
-    constexpr size_t kMost = 64 * 1024 * 1024;
     int replaced = 0;
     size_t sinceHit = 0;
     for (uint32_t s = 0; s < module.segmentCount; ++s) {
         const Segment& segment = module.segments[s];
         if ((segment.protection & kExecute) != 0 || segment.address == nullptr) continue;
         auto* const words = reinterpret_cast<uint64_t*>((reinterpret_cast<uintptr_t>(segment.address) + 7) & ~7ull);
-        const size_t limit = segment.size < kMost ? segment.size : kMost;
+        const size_t limit = segment.size < most ? segment.size : most;
         uintptr_t writablePage = 0;
         for (size_t i = 0; i + 1 <= limit / 8; ++i) {
             const uint64_t value = __atomic_load_n(&words[i], __ATOMIC_RELAXED);
@@ -179,6 +181,12 @@ int SwapPointers(const Module& module, PointerSwap* swaps, size_t count) {
             if (value < lowest || value > highest) continue;
             for (size_t h = 0; h < count; ++h) {
                 if (reinterpret_cast<uint64_t>(swaps[h].from) != value || value == 0) continue;
+                if (swaps[h].to == nullptr) {
+                    ++swaps[h].slots;
+                    ++replaced;
+                    sinceHit = 0;
+                    break;
+                }
                 const uintptr_t page = reinterpret_cast<uintptr_t>(&words[i]) & ~(kPage - 1);
                 if (page != writablePage) {
                     const int32_t result = k.protect(reinterpret_cast<void*>(page), kPage, kRead | kWrite);
@@ -202,6 +210,23 @@ int SwapPointers(const Module& module, PointerSwap* swaps, size_t count) {
         }
     }
     return replaced;
+}
+
+void NameAddress(const void* address, char* out, size_t size) {
+    const auto* const at = static_cast<const uint8_t*>(address);
+    Module module;
+    const bool found = SearchModules([at](const Module& m) {
+        for (uint32_t i = 0; i < m.segmentCount; ++i) {
+            const Segment& s = m.segments[i];
+            if (at >= s.address && at < s.address + s.size) return true;
+        }
+        return false;
+    }, module);
+    if (!found) {
+        snprintf(out, size, "?");
+        return;
+    }
+    snprintf(out, size, "%s+0x%llx", module.name, static_cast<unsigned long long>(at - module.segments[0].address));
 }
 
 bool StartThread(void* (*entry)(void*), const char* name, size_t stackBytes, int priority) {

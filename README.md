@@ -21,7 +21,7 @@ The picture is the same for both eyes: there is no 3D depth yet.
 | --- | --- |
 | Connect screen, opening the headset | **Seen working on a console** (CUSA00419 1.00, build 5). |
 | Picture in the headset, head look | **Not confirmed on a console yet.** Whether Sony's compositor and tracker accept GTA V as a VR app, and whether enough memory is left, can only be seen there. Every step that is refused puts the game back on the TV and shows a code. |
-| The compiled plugin | Its real machine code runs through 115 situations against a fake PS4 with a pretend GTA V (`tests/fake_ps4`) before every release. |
+| The compiled plugin | Its real machine code runs through 117 situations against a fake PS4 with a pretend GTA V (`tests/fake_ps4`) before every release. |
 
 ## Install
 
@@ -80,7 +80,12 @@ that is not there / could not be loaded), B is what the headset library said (`0
 cable of the PS VR box missing).
 
 - Popup `STUCK while ...`: that system call never came back.
-- The log is `/data/GoldHEN/gta5psvr.log` (or `/data/gta5psvr.log`).
+- The log is `/data/GoldHEN/gta5psvr.log` (or `/data/gta5psvr.log`). Every line has a time and is forced onto the disk.
+  `call X` is written before each risky system call: if it is the last line, X never came back. `beat:` is written
+  every second in VR: flips, frames given to the GPU and finished, pictures shown and refused. `CRASH` lines name the
+  library and address of a crash and the calls that led there.
+- After a crash the next start shows the step, the crash line, the last 8 log lines, how often each drawing call appears
+  in the game (`reg`, `flip`, `wait`) and the free memory.
 
 ### Second way to force the prompt
 

@@ -43,10 +43,13 @@ constexpr const char* kLogFallback = "/data/gta5psvr.log";
 // FreeBSD open flags
 constexpr int32_t kOpenFlags = 0x0001 /* write only */ | 0x0008 /* append */ | 0x0200 /* create */;
 
+int32_t (*g_sync)(int32_t file) = nullptr;
+
 bool AppendTo(const char* path, const char* line, size_t length) {
     const int32_t fd = sceKernelOpen(path, kOpenFlags, 0777);
     if (fd < 0) return false;
     const bool ok = static_cast<int64_t>(sceKernelWrite(fd, line, length)) == static_cast<int64_t>(length);
+    if (g_sync != nullptr) (void)g_sync(fd);
     (void)sceKernelClose(fd);
     return ok;
 }
@@ -66,13 +69,20 @@ void Notify(const char* text) {
     (void)GvrSendNotificationRequest(0, &request, sizeof(request), 0);
 }
 
+void SetLogSync(int32_t (*sync)(int32_t file)) { g_sync = sync; }
+
+void Calling(const char* function) { Logf("call %s", function); }
+
 void Logf(const char* fmt, ...) {
     char line[512];
+    const auto ms = static_cast<unsigned long long>(sceKernelGetProcessTime() / 1000);
+    const int stamp = snprintf(line, 32, "[%llu.%03llu] ", ms / 1000, ms % 1000);
     va_list args;
     va_start(args, fmt);
-    const int written = vsnprintf(line, sizeof(line) - 1, fmt, args);
+    const int text = vsnprintf(line + stamp, sizeof(line) - 1 - static_cast<size_t>(stamp), fmt, args);
     va_end(args);
-    if (written < 0) return;
+    if (text < 0) return;
+    const int written = stamp + text;
 
     size_t length = static_cast<size_t>(written);
     if (length > sizeof(line) - 2) length = sizeof(line) - 2;
