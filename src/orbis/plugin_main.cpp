@@ -11,6 +11,7 @@
 #include "config.hpp"
 #include "io.hpp"
 #include "probe.hpp"
+#include "step_watch.hpp"
 
 #define GVR_PUBLIC __attribute__((visibility("default")))
 #define GVR_HIDDEN __attribute__((weak)) __attribute__((visibility("hidden")))
@@ -19,7 +20,7 @@ extern "C" {
 GVR_PUBLIC const char* g_pluginName = "gta5psvr";
 GVR_PUBLIC const char* g_pluginDesc = "GTA V PSVR headset probe";
 GVR_PUBLIC const char* g_pluginAuth = "gta5psvr";
-GVR_PUBLIC uint32_t g_pluginVersion = 0x00000003;  // 0.03
+GVR_PUBLIC uint32_t g_pluginVersion = 0x00000004;  // 0.04
 
 GVR_PUBLIC int32_t plugin_load(int32_t argc, const char* argv[]);
 GVR_PUBLIC int32_t plugin_unload(int32_t argc, const char* argv[]);
@@ -36,6 +37,18 @@ namespace config = gvr::config;
 
 int g_stop = 0;
 int g_loaded = 0;
+
+// What the probe thread is doing now, read by the watchdog thread.
+uint32_t g_stepNumber = 0;
+const char* g_stepName = "starting its thread";
+int g_probeDone = 0;
+
+// Call before anything that could block. `name` must be a string literal.
+void Step(const char* name) {
+    __atomic_store_n(&g_stepName, name, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&g_stepNumber, 1, __ATOMIC_ACQ_REL);
+    Logf("step: %s", name);
+}
 
 // false = plugin_unload asked us to stop.
 bool SleepSeconds(uint32_t seconds) {
@@ -108,8 +121,12 @@ void LogReport(const gvr::ProbeReport& report) {
 
 // false = some other game. Logs the title and version either way.
 bool CheckRunningGame() {
-    proc_info process;
-    memset(&process, 0, sizeof(process));
+    // Room to spare in case the running GoldHEN fills in a longer struct than this SDK declares.
+    union {
+        proc_info process;
+        uint8_t room[1024];
+    };
+    memset(room, 0, sizeof(room));
     const int result = sys_sdk_proc_info(&process);
     if (result != 0) {
         // Nothing here depends on game code, so an unidentified game is no reason to stop.
@@ -141,48 +158,66 @@ int32_t GetInitialUser(int32_t& userId) {
     if (module < 0) return module;
     GetInitialUserFn getInitialUser = nullptr;
     Resolve(module, "sceUserServiceGetInitialUser", getInitialUser);
-    return getInitialUser != nullptr ? getInitialUser(&userId) : -1;
+    if (getInitialUser == nullptr) return -1;
+    int32_t result = -1;
+    for (int attempt = 0; attempt < config::kUserAttempts; ++attempt) {
+        Step("asking for the signed-in user");
+        result = getInitialUser(&userId);
+        if (result >= 0 || !SleepSeconds(config::kUserRetrySeconds)) break;
+    }
+    return result;
+}
+
+// Direct load first; the sysmodule service only if that is refused.
+int32_t LoadHmdLibrary() {
+    Step("loading libSceHmd");
+    int32_t module = LoadSystemLibrary("libSceHmd.sprx");
+    Logf("libSceHmd direct load: 0x%x", static_cast<unsigned>(module));
+    if (module >= 0) return module;
+
+    Step("loading libSceSysmodule");
+    const int32_t sysmodule = LoadSystemLibrary("libSceSysmodule.sprx");
+    Logf("libSceSysmodule handle=0x%x", static_cast<unsigned>(sysmodule));
+    if (sysmodule < 0) return module;
+    LoadSysmoduleFn loadModule = nullptr;
+    Resolve(sysmodule, "sceSysmoduleLoadModule", loadModule);
+    if (loadModule == nullptr) return module;
+
+    Step("loading libSceHmd through sysmodule");
+    const int32_t result = loadModule(config::kSysmoduleHmd);
+    module = LoadSystemLibrary("libSceHmd.sprx");
+    Logf("sysmodule HMD=0x%x, libSceHmd again: 0x%x", static_cast<unsigned>(result), static_cast<unsigned>(module));
+    return module;
 }
 
 void Probe() {
-    Logf("---- probe ----");
+    char text[200];
+    Step("identifying the game");
     if (!CheckRunningGame()) return;
 
+    Step("loading libSceUserService");
     int32_t userId = -1;
     const int32_t userResult = GetInitialUser(userId);
     Logf("initial user: 0x%x result=0x%x", static_cast<unsigned>(userId), static_cast<unsigned>(userResult));
     if (userResult < 0) {
-        char failed[96];
-        snprintf(failed, sizeof(failed), "gta5psvr: no initial user (0x%x), cannot open the headset",
+        snprintf(text, sizeof(text), "gta5psvr: no signed-in user (0x%x), cannot open the headset",
                  static_cast<unsigned>(userResult));
-        Notify(failed);
+        Notify(text);
         return;
     }
 
-    int32_t hmdLoad = -1;
-    int32_t trackerLoad = -1;
-    const int32_t sysmodule = LoadSystemLibrary("libSceSysmodule.sprx");
-    Logf("libSceSysmodule handle=0x%x", static_cast<unsigned>(sysmodule));
-    if (sysmodule >= 0) {
-        LoadSysmoduleFn loadModule = nullptr;
-        Resolve(sysmodule, "sceSysmoduleLoadModule", loadModule);
-        if (loadModule != nullptr) {
-            hmdLoad = loadModule(config::kSysmoduleHmd);
-            trackerLoad = loadModule(config::kSysmoduleVrTracker);
-        }
+    Notify("gta5psvr [2]: loading the headset library");
+    const int32_t module = LoadHmdLibrary();
+    if (module < 0) {
+        snprintf(text, sizeof(text), "gta5psvr: HEADSET LIBRARY REFUSED 0x%x", static_cast<unsigned>(module));
+        Notify(text);
+        return;
     }
-    const int32_t module = LoadSystemLibrary("libSceHmd.sprx");
-    Logf("sysmodule HMD=0x%x VrTracker=0x%x libSceHmd handle=0x%x", static_cast<unsigned>(hmdLoad),
-         static_cast<unsigned>(trackerLoad), static_cast<unsigned>(module));
-
-    char text[200];
-    snprintf(text, sizeof(text), "gta5psvr: load hmd=0x%x tracker=0x%x module=0x%x", static_cast<unsigned>(hmdLoad),
-             static_cast<unsigned>(trackerLoad), static_cast<unsigned>(module));
-    Notify(text);
-    if (module < 0) return;
+    Notify("gta5psvr [3]: library loaded, asking the headset");
 
     const gvr::hmd::Api api = ResolveHmd(module);
     for (int attempt = 1; attempt <= config::kProbeAttempts; ++attempt) {
+        Step("talking to the headset");
         Logf("attempt %d of %d", attempt, config::kProbeAttempts);
         const gvr::ProbeReport report = gvr::RunHmdProbe(api, userId);
         LogReport(report);
@@ -196,9 +231,47 @@ void Probe() {
 }
 
 void* ProbeThread(void*) {
-    if (SleepSeconds(config::kBootGraceSeconds)) Probe();
+    Step("waiting for the game to boot");
+    if (SleepSeconds(config::kAliveSeconds)) {
+        Notify("gta5psvr [1]: headset test starts in 15 s");
+        if (SleepSeconds(config::kBootGraceSeconds)) Probe();
+    }
+    __atomic_store_n(&g_probeDone, 1, __ATOMIC_RELEASE);
     scePthreadExit(nullptr);
     return nullptr;
+}
+
+// Says on screen where the probe is stuck, since a blocked system call cannot report itself.
+void* WatchThread(void*) {
+    gvr::StepWatch watch(config::kStuckAfterUs);
+    while (__atomic_load_n(&g_probeDone, __ATOMIC_ACQUIRE) == 0 && SleepSeconds(1)) {
+        if (!watch.Update(__atomic_load_n(&g_stepNumber, __ATOMIC_ACQUIRE), sceKernelGetProcessTime())) continue;
+        char text[160];
+        snprintf(text, sizeof(text), "gta5psvr: STUCK while %s", __atomic_load_n(&g_stepName, __ATOMIC_ACQUIRE));
+        Notify(text);
+        Logf("%s", text);
+    }
+    scePthreadExit(nullptr);
+    return nullptr;
+}
+
+bool StartThread(void* (*entry)(void*), const char* name) {
+    OrbisPthreadAttr attr;
+    const bool haveAttr = scePthreadAttrInit(&attr) == 0;
+    if (haveAttr) {
+        (void)scePthreadAttrSetstacksize(&attr, 256 * 1024);
+        (void)scePthreadAttrSetaffinity(&attr, config::kThreadCores);
+    }
+    OrbisPthread thread;
+    const int32_t result = scePthreadCreate(&thread, haveAttr ? &attr : nullptr, entry, nullptr, name);
+    if (haveAttr) (void)scePthreadAttrDestroy(&attr);
+    if (result != 0) {
+        Logf("%s: scePthreadCreate failed 0x%x", name, static_cast<unsigned>(result));
+        return false;
+    }
+    const int32_t priority = scePthreadSetprio(thread, config::kThreadPriority);
+    Logf("%s started, set priority: 0x%x", name, static_cast<unsigned>(priority));
+    return true;
 }
 
 }  // namespace
@@ -208,15 +281,10 @@ int32_t plugin_load(int32_t, const char*[]) {
     if (!__atomic_compare_exchange_n(&g_loaded, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
 
     Notify("made by kole");
-    Logf("==== gta5psvr 0.03: plugin_load reached ====");  // proof of loading, even if the popup is missed
+    Logf("==== gta5psvr 0.04: plugin_load reached ====");  // proof of loading, even if the popup is missed
 
-    OrbisPthreadAttr attr;
-    const bool haveAttr = scePthreadAttrInit(&attr) == 0;
-    if (haveAttr) (void)scePthreadAttrSetstacksize(&attr, 256 * 1024);
-    OrbisPthread thread;
-    const int result = scePthreadCreate(&thread, haveAttr ? &attr : nullptr, &ProbeThread, nullptr, "gta5psvr_probe");
-    if (haveAttr) (void)scePthreadAttrDestroy(&attr);
-    if (result != 0) {
+    (void)StartThread(&WatchThread, "gta5psvr_watch");  // the probe still runs without it
+    if (!StartThread(&ProbeThread, "gta5psvr_probe")) {
         Notify("gta5psvr: could not start the probe thread");
         return -1;
     }

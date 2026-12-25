@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "probe.hpp"
+#include "step_watch.hpp"
 
 namespace {
 
@@ -150,9 +151,21 @@ void Target() {
     CHECK(!gvr::IsSupportedTitle(nullptr));
 }
 
+void StuckStepIsReportedOnce() {
+    gvr::StepWatch watch(100);
+    CHECK(!watch.Update(1, 1000));
+    CHECK(!watch.Update(1, 1099));
+    CHECK(watch.Update(1, 1100));
+    CHECK(!watch.Update(1, 5000));  // once per step
+    CHECK(!watch.Update(2, 5001));  // progress resets it
+    CHECK(!watch.Update(2, 5100));
+    CHECK(watch.Update(2, 5101));
+}
+
 }  // namespace
 
 int main() {
+    StuckStepIsReportedOnce();
     ReadyPath();
     AlreadyInitializedIsNotTerminated();
     FallsBackTo315();

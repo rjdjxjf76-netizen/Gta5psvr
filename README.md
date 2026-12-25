@@ -43,7 +43,8 @@ PC tests:
        /data/GoldHEN/plugins/gta5psvr.prx=1
 
 3. Connect the PSVR and camera, turn the headset on, start GTA V.
-4. "made by kole" pops up when the plugin loads. About 30 s later a popup gives the result. It tries up to 3 times, 20 s apart.
+4. "made by kole" pops up when the plugin loads, then `[1]` after 5 s, `[2]` about 15 s later, `[3]`, then the result.
+   The headset query is tried up to 3 times, 20 s apart. If a step blocks for 25 s, a `STUCK while ...` popup names it.
 5. Keep `/data/GoldHEN/gta5psvr.log` (fallback `/data/gta5psvr.log`). Its first line is written the moment the
    plugin loads, so no log at all means GoldHEN never loaded it: check the path, the section name and that plugins
    are enabled in GoldHEN. Adding `show_load_notification=true` under `[settings]` in `plugins.ini` makes the
@@ -69,12 +70,16 @@ this file or keeps a cached copy is unknown. If runs A and B look identical, tha
 | `OPENED, HEADSET NOT READY` | Open worked. `status` 1 = not ready, 2 = not detected, 3 = HMU disconnected. |
 | `OPENED, NO DEVICE INFO` | Open worked but the query failed or the layout is wrong. Send the log. |
 | `BLOCKED AT INIT` / `BLOCKED AT OPEN` | The hex codes say why. `0x811100xx` are HMD errors. |
-| only `load hmd=... module=0x8...` | The library would not load into this game. |
+| `HEADSET LIBRARY REFUSED` | `libSceHmd` would not load into this game. |
+| `STUCK while ...` | That system call never returned. |
+| nothing after "made by kole" | The threads never ran. Send the log. |
 
 ## Next: drawing in the headset (not done)
 
-This needs the `sceHmdReprojection*` functions. shadPS4 lists their names but not their arguments, so they are not
-called here. Two ways to get them:
+This needs the `sceHmdReprojection*` functions. [fpPS4](https://github.com/red-prig/fpPS4)
+(`src/ps4_libscehmd.pas`) declares arguments for `Initialize`, `SetDisplayBuffers`, `SetUserEventStart/End`,
+`Stop`, `Finalize` and the buffer size queries. It does not cover `sceHmdReprojectionStart`, the call that submits a
+frame, so that one is still unknown. Two ways to get it:
 
 - Trace a real VR game: hook `sceHmdReprojectionInitialize`, `SetDisplayBuffers`, `SetUserEventStart` and `Start`
   in Hitman 3 VR and log the arguments and the structs they point to.
