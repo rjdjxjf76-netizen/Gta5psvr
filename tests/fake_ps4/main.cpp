@@ -865,29 +865,37 @@ std::vector<Case> AllCases() {
               EXPECT(r.compositorRunning && r.headsetOpens == 2 && r.tornPasses == 0);
               ExpectStillWorld(r, 60 * kSecond, s.runForUs, 0.5f, 6.0f);
           });
-    addVr("last run died in the compositor", [](Scenario& s) { s.lastRun = "Dstarting the headset compositor\n"; },
-          [](const Record& r, const Scenario& s) {
-              ExpectTv(r, s, "Last time GTA V closed while the plugin was starting the headset compositor");
-              EXPECT(r.pictures.empty() && r.lastRun == "-\n");
-          });
-    addVr("last run died in head tracking", [](Scenario& s) { s.lastRun = "Tstarting head tracking\n"; },
-          [](const Record& r, const Scenario& s) {
-              ExpectVr(r, s);
-              EXPECT(CountPopups(r, "Trying without head tracking") == 1);
-              for (const PictureRecord& p : r.pictures) EXPECT(!p.world);
-          });
-    addVr("last run died in the camera steering", [](Scenario& s) { s.lastRun = "Shooking up the game camera\n"; },
-          [](const Record& r, const Scenario& s) {
-              ExpectVr(r, s);
-              EXPECT(CountPopups(r, "Trying without head look") == 1);
-              ExpectFixedScreen(r, 20 * kSecond, 60 * kSecond);
-              EXPECT(r.pedView == 1);
-          });
-    addVr("last run died while the game started", [](Scenario& s) { s.lastRun = "Mstarting the game\n"; },
-          [](const Record& r, const Scenario& s) {
-              ExpectVr(r, s);  // no reserve this time, but the game leaves enough
-              ExpectStillWorld(r, 30 * kSecond, 60 * kSecond, 0.5f, 6.0f);
-          });
+    // Safe mode: the game must not be touched in any way.
+    const auto expectSafe = [](const Record& r, const Scenario& s, const char* text) {
+        ExpectTv(r, s, text);
+        EXPECT(r.screens.size() == 1 && r.pictures.empty() && r.headsetOpens == 0);
+        EXPECT(r.loaded.count("libSceHmd") == 0 && r.loaded.count("libSceVrTracker") == 0);
+        EXPECT(r.lastRun == s.lastRun);
+        for (const std::string& line : r.log) EXPECT(!Has(line, "hooks:") && !Has(line, " MB of "));
+    };
+    const std::string crashed = "==== gta5psvr 0.06: plugin_load reached ====\nhooks: eboot.bin, 3 segments\n"
+                                "step: starting head tracking\ntracker start on pipe 4 queue 4: 0x0\n";
+    for (const char* record : {"Mstarting the game\n", "Tstarting head tracking\n", "Dstarting the headset compositor\n",
+                               "Shooking up the game camera\n"}) {
+        addVr("safe after a crash", [&](Scenario& s) {
+                  s.name += std::string(" ") + record[0];
+                  s.lastRun = record;
+                  s.oldLog = crashed;
+              },
+              [=](const Record& r, const Scenario& s) {
+                  expectSafe(r, s, std::string(record + 1).substr(0, strlen(record) - 2).c_str());
+                  EXPECT(Has(r.screens[0].text, "tracker start on pipe 4 queue 4"));
+              });
+    }
+    addVr("safe, only the log knows about the crash",
+          [&](Scenario& s) {
+              s.vrSwitch = false;
+              s.lastRun = "-\n";
+              s.oldLog = crashed + "==== gta5psvr 0.07: plugin_load reached ====\nVR off\nfinished\n" + std::string(9000, 'x') + "\n";
+          },
+          [=](const Record& r, const Scenario& s) { expectSafe(r, s, "Step: starting head tracking"); });
+    addVr("safe by default", [](Scenario& s) { s.vrSwitch = false; },
+          [=](const Record& r, const Scenario& s) { expectSafe(r, s, "No crash record"); });
     return cases;
 }
 

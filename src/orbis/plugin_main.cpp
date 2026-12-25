@@ -28,7 +28,7 @@ extern "C" {
 GVR_PUBLIC const char* g_pluginName = "gta5psvr";
 GVR_PUBLIC const char* g_pluginDesc = "GTA V in PlayStation VR";
 GVR_PUBLIC const char* g_pluginAuth = "kole";
-GVR_PUBLIC uint32_t g_pluginVersion = 0x00000006;  // 0.06
+GVR_PUBLIC uint32_t g_pluginVersion = 0x00000007;  // 0.07
 
 GVR_PUBLIC int32_t plugin_load(int32_t argc, const char* argv[]);
 GVR_PUBLIC int32_t plugin_unload(int32_t argc, const char* argv[]);
@@ -45,6 +45,8 @@ namespace config = gvr::config;
 int g_loaded = 0;
 int g_done = 0;
 LastRun g_lastRun;
+LogTail g_logTail;
+bool g_vrAllowed = false;  // false = safe mode: nothing of the game or the system is touched
 
 void LogInfo(const char* label, const gvr::DeviceInfo& info) {
     char code[16];
@@ -145,35 +147,8 @@ bool WaitForHeadset() {
     return SleepSeconds(1);
 }
 
-// The part that was running when the game went down last time is left out once.
-SessionOptions ChooseOptions(bool& play) {
-    SessionOptions options;
-    play = true;
-    if (g_lastRun.stage == Stage::None || g_lastRun.stage == Stage::Reserve) return options;
-    char text[256];
-    if (g_lastRun.stage == Stage::Display) {
-        play = false;
-        snprintf(text, sizeof(text),
-                 "Last time GTA V closed while the plugin was %s.\n\nThis time the game stays on the TV. The next start "
-                 "tries VR again.",
-                 g_lastRun.step);
-        Tell(text);
-    } else {
-        const bool tracking = g_lastRun.stage == Stage::Tracking;
-        options.tracking = !tracking;
-        options.scripts = tracking;
-        snprintf(text, sizeof(text), "gta5psvr: last time GTA V closed while %s. Trying without %s", g_lastRun.step,
-                 tracking ? "head tracking" : "head look");
-        Notify(text);
-    }
-    g_lastRun = LastRun{};
-    return options;
-}
-
 void PlayInVr(int32_t userId) {
-    bool play = false;
-    SessionOptions options = ChooseOptions(play);
-    if (!play) return;
+    SessionOptions options;
     for (;;) {
         options.headset = OpenHeadset(userId);
         if (options.headset < 0) return;
@@ -228,6 +203,21 @@ gvr::ConnectOutcome Connect(int32_t userId) {
     }
 }
 
+// Safe mode only shows what the last VR attempt was doing. No headset, no hooks, no memory taken.
+void ReportOnly() {
+    StartDialogLibraries();
+    char text[256];
+    if (g_lastRun.stage == Stage::None && !g_logTail.found) {
+        snprintf(text, sizeof(text), "gta5psvr 0.07: VR is off in this build.\n\nNo crash record was found.");
+    } else {
+        const bool record = g_lastRun.stage != Stage::None;
+        snprintf(text, sizeof(text), "gta5psvr 0.07: VR is off after the crash.\n\nStage: %c\nStep: %.70s\nLast line: %.90s",
+                 static_cast<char>(g_lastRun.stage), record ? g_lastRun.step : g_logTail.step, g_logTail.line);
+    }
+    Tell(text);
+    Logf("finished");
+}
+
 void Run() {
     LogSystem();
 
@@ -254,8 +244,10 @@ void Run() {
 void* MainThread(void*) {
     Step("waiting for the game to boot");
     if (SleepSeconds(config::kAliveSeconds)) {
-        Notify("gta5psvr: opening the PS VR connect screen");
-        if (SleepSeconds(config::kBootGraceSeconds)) {
+        Notify(g_vrAllowed ? "gta5psvr: opening the PS VR connect screen" : "gta5psvr: safe mode, VR is off");
+        if (SleepSeconds(config::kBootGraceSeconds) && !g_vrAllowed) {
+            ReportOnly();
+        } else if (g_vrAllowed) {
             EnterStage(Stage::None);  // the game got through its start
             Run();
         }
@@ -286,18 +278,20 @@ int32_t plugin_load(int32_t, const char*[]) {
     if (!__atomic_compare_exchange_n(&g_loaded, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
 
     Notify("made by kole");
-    Logf("==== gta5psvr 0.06: plugin_load reached ====");  // proof of loading, even if the popup is missed
+    Logf("==== gta5psvr 0.07: plugin_load reached ====");  // proof of loading, even if the popup is missed
     if (!CheckRunningGame()) return 0;
 
-    // This has to happen before the game runs: it takes its memory and opens its screen first thing.
-    g_lastRun = TakeLastRun();
-    if (g_lastRun.stage != Stage::None) {
-        Logf("last run ended during stage %c while %s", static_cast<char>(g_lastRun.stage), g_lastRun.step);
+    g_lastRun = ReadLastRun();
+    g_logTail = ReadLogTail();
+    g_vrAllowed = g_lastRun.stage == Stage::None && VrSwitchedOn();
+    Logf("VR %s, last run: stage %c %s", g_vrAllowed ? "on" : "off", static_cast<char>(g_lastRun.stage), g_lastRun.step);
+    if (g_vrAllowed) {
+        // This has to happen before the game runs: it takes its memory and opens its screen first thing.
+        EnterStage(Stage::Reserve);
+        NoteStep("starting the game with memory set aside");
+        ReserveVrMemory();
+        InstallGameHooks();
     }
-    EnterStage(Stage::Reserve);
-    NoteStep("starting the game with memory set aside");
-    if (g_lastRun.stage != Stage::Reserve) ReserveVrMemory();
-    InstallGameHooks();
 
     (void)StartThread(&WatchThread, "gta5psvr_watch", 128 * 1024, config::kThreadPriority);  // optional
     // Sony's dialog and headset code runs on this one, so it gets a roomy stack.

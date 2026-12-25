@@ -131,6 +131,8 @@ int32_t Open(const char* path, int32_t flags, int32_t) {
         g_record.lastRun.clear();
         return g_scenario.logFolderWritable ? 8 : Code(0x8002000D);
     }
+    if (strcmp(path, "/data/GoldHEN/gta5psvr.vr") == 0) return flags == 0 && g_scenario.vrSwitch ? 10 : kEnoent;
+    if (flags == 0) return strcmp(path, "/data/GoldHEN/gta5psvr.log") == 0 && !g_scenario.oldLog.empty() ? 9 : kEnoent;
     if (flags != 0 && flags != (0x1 | 0x200 | 0x400) && flags != (0x1 | 0x8 | 0x200)) {
         g_record.mistakes.push_back("file opened with unexpected flags");
     }
@@ -138,6 +140,13 @@ int32_t Open(const char* path, int32_t flags, int32_t) {
     return strcmp(path, "/data/GoldHEN/gta5psvr.log") == 0 ? 7 : kEnoent;
 }
 int64_t Read(int32_t fd, char* out, size_t size) {
+    if (fd == 9) {
+        static size_t at = 0;
+        const size_t part = std::min(size, g_scenario.oldLog.size() - at);
+        memcpy(out, g_scenario.oldLog.data() + at, part);
+        at += part;
+        return static_cast<int64_t>(part);
+    }
     if (fd != 8) Mistake("read from a file that is not open");
     std::lock_guard lock(g_recordMutex);
     const size_t count = std::min(size, g_record.lastRun.size());

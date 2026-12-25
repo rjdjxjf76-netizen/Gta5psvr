@@ -1,5 +1,5 @@
-// Remembers in a small file which risky thing the plugin was doing. If the game goes down in the middle of it, the
-// next start reads the file, says so on screen, and leaves that part out once.
+// Remembers in a small file which risky thing the plugin was doing. If the game goes down in the middle of it, every
+// later start stays in safe mode and says so on screen, until the file is deleted.
 #pragma once
 
 namespace gvr::orbis {
@@ -17,8 +17,19 @@ struct LastRun {
     char step[80] = {};
 };
 
-// What the previous run was doing when it ended, and forgets it.
-[[nodiscard]] LastRun TakeLastRun();
+// What the previous run was doing when it ended. The file stays as it is.
+[[nodiscard]] LastRun ReadLastRun();
+
+// VR is only tried when the file gta5psvr.vr exists next to the log.
+[[nodiscard]] bool VrSwitchedOn();
+
+// The last run in the log that started VR work and never finished: its last step and its last line.
+struct LogTail {
+    bool found = false;
+    char step[96] = {};
+    char line[128] = {};
+};
+[[nodiscard]] LogTail ReadLogTail();
 
 void EnterStage(Stage stage);  // None = nothing risky any more
 void NoteStep(const char* step);

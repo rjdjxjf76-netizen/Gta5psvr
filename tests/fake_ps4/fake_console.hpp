@@ -113,6 +113,8 @@ struct Scenario {
     int32_t compositorStartError = 0;
 
     std::string lastRun;  // what the crash guard's file says at the start
+    std::string oldLog;   // the log as earlier runs left it
+    bool vrSwitch = true;  // gta5psvr.vr exists
 };
 
 struct Popup {

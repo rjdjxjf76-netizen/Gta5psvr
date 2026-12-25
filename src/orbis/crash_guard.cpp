@@ -12,6 +12,8 @@ namespace gvr::orbis {
 namespace {
 
 constexpr const char* kPaths[] = {"/data/GoldHEN/gta5psvr.last", "/data/gta5psvr.last"};
+constexpr const char* kSwitches[] = {"/data/GoldHEN/gta5psvr.vr", "/data/gta5psvr.vr"};
+constexpr const char* kLogs[] = {"/data/GoldHEN/gta5psvr.log", "/data/gta5psvr.log"};
 constexpr int32_t kReadOnly = 0;
 constexpr int32_t kReplace = 0x0001 /* write only */ | 0x0200 /* create */ | 0x0400 /* truncate */;
 
@@ -34,9 +36,73 @@ void Save() {
     }
 }
 
+// Follows the log line by line.
+struct LogReader {
+    LogTail best, current;
+    bool risky = false, finished = false;
+
+    void EndRun() {
+        if (risky && !finished) {
+            best = current;
+            best.found = true;
+        }
+        current = LogTail{};
+        risky = finished = false;
+    }
+    void Line(const char* text) {
+        if (strncmp(text, "==== ", 5) == 0) {
+            EndRun();
+            return;
+        }
+        if (text[0] == '\0') return;
+        if (strncmp(text, "hooks:", 6) == 0) risky = true;
+        if (strcmp(text, "finished") == 0) finished = true;
+        if (strncmp(text, "step: ", 6) == 0) snprintf(current.step, sizeof(current.step), "%s", text + 6);
+        snprintf(current.line, sizeof(current.line), "%s", text);
+    }
+};
+
 }  // namespace
 
-LastRun TakeLastRun() {
+bool VrSwitchedOn() {
+    for (const char* path : kSwitches) {
+        const int32_t file = sceKernelOpen(path, kReadOnly, 0);
+        if (file < 0) continue;
+        (void)sceKernelClose(file);
+        return true;
+    }
+    return false;
+}
+
+LogTail ReadLogTail() {
+    if (GetKernel().read == nullptr) return {};
+    for (const char* path : kLogs) {
+        const int32_t file = sceKernelOpen(path, kReadOnly, 0);
+        if (file < 0) continue;
+        static LogReader reader;
+        static char chunk[4096];
+        static char line[512];
+        reader = LogReader{};
+        size_t length = 0;
+        for (int64_t size; (size = GetKernel().read(file, chunk, sizeof(chunk))) > 0;) {
+            for (int64_t i = 0; i < size; ++i) {
+                if (chunk[i] != '\n') {
+                    if (length + 1 < sizeof(line)) line[length++] = chunk[i];
+                    continue;
+                }
+                line[length] = '\0';
+                length = 0;
+                reader.Line(line);
+            }
+        }
+        (void)sceKernelClose(file);
+        reader.EndRun();
+        return reader.best;
+    }
+    return {};
+}
+
+LastRun ReadLastRun() {
     LastRun last;
     if (GetKernel().read == nullptr) return last;
     Guard guard(g_lock);
@@ -57,7 +123,6 @@ LastRun TakeLastRun() {
         memcpy(last.step, text + 1, sizeof(last.step) - 1);
         break;
     }
-    if (last.stage != Stage::None) Save();
     return last;
 }
 

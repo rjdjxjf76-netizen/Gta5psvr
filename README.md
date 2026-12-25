@@ -3,7 +3,12 @@
 A VR mod for GTA V on PS4 with PSVR1, built as a GoldHEN plugin. Made by kole.
 Discs `CUSA00419` (USA), `CUSA00411` (EU) and `CUSA00880`.
 
-## What this build does
+> **Build 6 crashed GTA V and locked up a console. Do not use it.** From version 0.07 on, VR is off: the plugin only
+> shows what the crashed attempt was doing. VR is tried only if an empty file `/data/GoldHEN/gta5psvr.vr` exists, and
+> after a crash it stays off until `/data/GoldHEN/gta5psvr.last` is deleted. The cause of the crash is not known yet,
+> so do not create that file for normal play.
+
+## What this build does when VR is switched on
 
 1. Puts up the **"connect your PlayStation VR" screen** until the headset is on, or you choose to play without VR.
 2. Takes GTA V's finished frames and shows them **in the headset** through Sony's own VR compositor, at 120 Hz.
@@ -16,7 +21,7 @@ The picture is the same for both eyes: there is no 3D depth yet.
 | --- | --- |
 | Connect screen, opening the headset | **Seen working on a console** (CUSA00419 1.00, build 5). |
 | Picture in the headset, head look | **Not confirmed on a console yet.** Whether Sony's compositor and tracker accept GTA V as a VR app, and whether enough memory is left, can only be seen there. Every step that is refused puts the game back on the TV and shows a code. |
-| The compiled plugin | Its real machine code runs through 113 situations against a fake PS4 with a pretend GTA V (`tests/fake_ps4`) before every release. |
+| The compiled plugin | Its real machine code runs through 115 situations against a fake PS4 with a pretend GTA V (`tests/fake_ps4`) before every release. |
 
 ## Install
 
@@ -67,8 +72,7 @@ A box "the VR picture did not start" names the step and a code. Please send both
 
 Popup "no head tracking (step, code)": the picture works, but as a flat screen that follows your head.
 
-If the game crashes, just start it again: the plugin remembers what it was doing, says so, and leaves that part out
-once. The start after that tries everything again.
+If the game crashes, the plugin remembers what it was doing, shows it at the next start, and stays in safe mode.
 
 The connect screen's own box ends with `(info A / B)`: A is why Sony's screen was not used (`0x80b8....` = the system's
 dialog error, `0xe0000001` to `5` = it opened but never started / closed itself / did not appear / claimed a headset
