@@ -12,8 +12,8 @@ It hooks nothing, patches nothing and reads no game memory.
 | --- | --- |
 | Probe logic (`src/core`) | Tested on a PC against fakes, with AddressSanitizer and UBSan. |
 | `param.sfo` tool | Tested on a PC against synthetic files, not against the real GTA file. |
-| PS4 code (`src/orbis`) | Type-checked against the OpenOrbis and GoldHEN SDK headers (with PC libc headers). Not linked here. |
-| `.prx` | Built by the GitHub workflow once this is pushed. |
+| PS4 code (`src/orbis`) | Type-checked against the OpenOrbis and GoldHEN SDK headers (with PC libc headers) locally; the real build is the workflow. |
+| `.prx` | Compiled and linked by the GitHub workflow (release `build-1`), host tests passed there too. |
 | On a console | **Never run.** |
 
 The `libSceHmd` signatures and layouts come from the [shadPS4](https://github.com/shadps4-emu/shadPS4) emulator's
@@ -21,7 +21,7 @@ reverse engineering. The log dumps the raw bytes so they can be checked on real 
 
 ## Build
 
-Push to GitHub, open the Actions run, then download `gta5psvr.prx` from Releases.
+Every push builds. Download `gta5psvr.prx` from the repository's Releases page.
 
 Local (Linux, clang and lld):
 
