@@ -1,6 +1,6 @@
 # gta5psvr
 
-A VR mod for GTA V on PS4 (USA `CUSA00419` or EU `CUSA00411`, version `01.00`) with PSVR1, built as a GoldHEN plugin.
+A VR mod for GTA V on PS4 (`CUSA00419` USA, `CUSA00411` EU, `CUSA00880`; any game version) with PSVR1, built as a GoldHEN plugin.
 
 ## Milestone 1: can the game talk to the headset?
 
@@ -44,7 +44,10 @@ PC tests:
 
 3. Connect the PSVR and camera, turn the headset on, start GTA V.
 4. "made by kole" pops up when the plugin loads. About 30 s later a popup gives the result. It tries up to 3 times, 20 s apart.
-5. Keep `/data/GoldHEN/gta5psvr.log` (fallback `/data/gta5psvr.log`).
+5. Keep `/data/GoldHEN/gta5psvr.log` (fallback `/data/gta5psvr.log`). Its first line is written the moment the
+   plugin loads, so no log at all means GoldHEN never loaded it: check the path, the section name and that plugins
+   are enabled in GoldHEN. Adding `show_load_notification=true` under `[settings]` in `plugins.ini` makes the
+   loader itself announce what it loaded.
 
 ## Run it twice
 
@@ -78,4 +81,4 @@ called here. Two ways to get them:
 - Dump a decrypted `libSceHmd.sprx` from the console and read those exports in Ghidra with a PS4 loader, to get
   argument counts and struct sizes.
 
-After that: grab GTA's frame at the flip, then head-look (needs the `01.00` `eboot.bin`), then depth-based 3D.
+After that: grab GTA's frame at the flip, then head-look (needs an `eboot.bin` per game version), then depth-based 3D.

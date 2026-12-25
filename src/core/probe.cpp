@@ -158,12 +158,12 @@ void FormatSummary(const ProbeReport& report, char* out, size_t size) {
     }
 }
 
-TargetCheck CheckTarget(const char* titleId, const char* version) {
-    bool known = false;
-    for (const char* id : config::kTitleIds) known = known || (titleId != nullptr && strcmp(titleId, id) == 0);
-    if (!known) return TargetCheck::WrongTitle;
-    if (version == nullptr || strcmp(version, config::kGameVersion) != 0) return TargetCheck::OtherVersion;
-    return TargetCheck::Ok;
+bool IsSupportedTitle(const char* titleId) {
+    if (titleId == nullptr) return false;
+    for (const char* id : config::kTitleIds) {
+        if (strcmp(titleId, id) == 0) return true;
+    }
+    return false;
 }
 
 }  // namespace gvr

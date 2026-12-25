@@ -6,11 +6,9 @@
 
 namespace gvr::config {
 
-// Target builds, as stated by the project owner: USA and EU title IDs, game version 1.00.
-// Region mapping from public PS4 listings. The two eboot.bin files may differ, so any future game offset
-// must be recorded per title ID.
-inline constexpr const char* kTitleIds[] = {"CUSA00419" /* USA */, "CUSA00411" /* EU */};
-inline constexpr const char* kGameVersion = "01.00";
+// GTA V title IDs from public PS4 patch listings. Every game version is accepted, because nothing here depends on
+// game code. Any future game offset must be recorded per title ID and version.
+inline constexpr const char* kTitleIds[] = {"CUSA00419" /* USA */, "CUSA00411" /* EU */, "CUSA00880"};
 
 // OpenOrbis include/orbis/_types/sysmodule.h
 inline constexpr uint16_t kSysmoduleHmd = 0x00D4;        // libSceHmd.sprx

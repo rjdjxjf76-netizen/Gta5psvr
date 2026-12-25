@@ -1,8 +1,6 @@
 // gta5psvr, milestone 1: ask the console whether GTA V's process is allowed to talk to the PSVR headset.
 // It hooks and patches nothing and reads no game memory. It does not draw in the headset.
 
-#include <orbis/Sysmodule.h>
-#include <orbis/UserService.h>
 #include <orbis/libkernel.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -21,7 +19,7 @@ extern "C" {
 GVR_PUBLIC const char* g_pluginName = "gta5psvr";
 GVR_PUBLIC const char* g_pluginDesc = "GTA V PSVR headset probe";
 GVR_PUBLIC const char* g_pluginAuth = "gta5psvr";
-GVR_PUBLIC uint32_t g_pluginVersion = 0x00000001;  // 0.01
+GVR_PUBLIC uint32_t g_pluginVersion = 0x00000003;  // 0.03
 
 GVR_PUBLIC int32_t plugin_load(int32_t argc, const char* argv[]);
 GVR_PUBLIC int32_t plugin_unload(int32_t argc, const char* argv[]);
@@ -108,50 +106,71 @@ void LogReport(const gvr::ProbeReport& report) {
     }
 }
 
-// false = not our game, or the target could not be identified.
+// false = some other game. Logs the title and version either way.
 bool CheckRunningGame() {
     proc_info process;
     memset(&process, 0, sizeof(process));
     const int result = sys_sdk_proc_info(&process);
     if (result != 0) {
-        Logf("sys_sdk_proc_info failed: 0x%x", static_cast<unsigned>(result));
-        Notify("gta5psvr: cannot identify the running game, doing nothing");
-        return false;
+        // Nothing here depends on game code, so an unidentified game is no reason to stop.
+        Logf("sys_sdk_proc_info failed: 0x%x, probing anyway", static_cast<unsigned>(result));
+        return true;
     }
-    process.titleid[sizeof(process.titleid) - 1] = '\0';
-    process.version[sizeof(process.version) - 1] = '\0';
-    Logf("title=%s version=%s", process.titleid, process.version);
+    // Copied out because the SDK struct is packed and its strings may fill their arrays.
+    char title[sizeof(process.titleid) + 1] = {};
+    char version[sizeof(process.version) + 1] = {};
+    memcpy(title, process.titleid, sizeof(process.titleid));
+    memcpy(version, process.version, sizeof(process.version));
+    Logf("title=%s version=%s", title, version);
+    if (gvr::IsSupportedTitle(title)) return true;
 
-    switch (gvr::CheckTarget(process.titleid, process.version)) {
-        case gvr::TargetCheck::Ok:
-            return true;
-        case gvr::TargetCheck::OtherVersion:
-            // Nothing here depends on game code, so the probe is still meaningful.
-            Notify("gta5psvr: not game version 01.00, probing anyway");
-            return true;
-        case gvr::TargetCheck::WrongTitle:
-            break;
-    }
-    Notify("gta5psvr: not CUSA00419 or CUSA00411, doing nothing");
+    char text[96];
+    snprintf(text, sizeof(text), "gta5psvr: %s is not a GTA V title ID I know, doing nothing", title);
+    Notify(text);
     return false;
 }
 
+// These two libraries are resolved at run time, not linked: a missing link-time dependency would make GoldHEN's
+// loader drop the whole plugin silently.
+using GetInitialUserFn = int32_t (*)(int32_t* userId);
+using LoadSysmoduleFn = int32_t (*)(uint16_t id);
+
+int32_t GetInitialUser(int32_t& userId) {
+    const int32_t module = LoadSystemLibrary("libSceUserService.sprx");
+    Logf("libSceUserService handle=0x%x", static_cast<unsigned>(module));
+    if (module < 0) return module;
+    GetInitialUserFn getInitialUser = nullptr;
+    Resolve(module, "sceUserServiceGetInitialUser", getInitialUser);
+    return getInitialUser != nullptr ? getInitialUser(&userId) : -1;
+}
+
 void Probe() {
-    Logf("---- gta5psvr 0.01 probe ----");
+    Logf("---- probe ----");
     if (!CheckRunningGame()) return;
 
     int32_t userId = -1;
-    const int32_t userResult = static_cast<int32_t>(sceUserServiceGetInitialUser(&userId));
+    const int32_t userResult = GetInitialUser(userId);
     Logf("initial user: 0x%x result=0x%x", static_cast<unsigned>(userId), static_cast<unsigned>(userResult));
     if (userResult < 0) {
-        Notify("gta5psvr: no initial user, cannot open the headset");
+        char failed[96];
+        snprintf(failed, sizeof(failed), "gta5psvr: no initial user (0x%x), cannot open the headset",
+                 static_cast<unsigned>(userResult));
+        Notify(failed);
         return;
     }
 
-    const int32_t hmdLoad = static_cast<int32_t>(
-        sceSysmoduleLoadModule(static_cast<OrbisSysModule>(config::kSysmoduleHmd)));
-    const int32_t trackerLoad = static_cast<int32_t>(
-        sceSysmoduleLoadModule(static_cast<OrbisSysModule>(config::kSysmoduleVrTracker)));
+    int32_t hmdLoad = -1;
+    int32_t trackerLoad = -1;
+    const int32_t sysmodule = LoadSystemLibrary("libSceSysmodule.sprx");
+    Logf("libSceSysmodule handle=0x%x", static_cast<unsigned>(sysmodule));
+    if (sysmodule >= 0) {
+        LoadSysmoduleFn loadModule = nullptr;
+        Resolve(sysmodule, "sceSysmoduleLoadModule", loadModule);
+        if (loadModule != nullptr) {
+            hmdLoad = loadModule(config::kSysmoduleHmd);
+            trackerLoad = loadModule(config::kSysmoduleVrTracker);
+        }
+    }
     const int32_t module = LoadSystemLibrary("libSceHmd.sprx");
     Logf("sysmodule HMD=0x%x VrTracker=0x%x libSceHmd handle=0x%x", static_cast<unsigned>(hmdLoad),
          static_cast<unsigned>(trackerLoad), static_cast<unsigned>(module));
@@ -189,6 +208,7 @@ int32_t plugin_load(int32_t, const char*[]) {
     if (!__atomic_compare_exchange_n(&g_loaded, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
 
     Notify("made by kole");
+    Logf("==== gta5psvr 0.03: plugin_load reached ====");  // proof of loading, even if the popup is missed
 
     OrbisPthreadAttr attr;
     const bool haveAttr = scePthreadAttrInit(&attr) == 0;

@@ -142,12 +142,12 @@ void SmallBuffersStayTerminated() {
 }
 
 void Target() {
-    CHECK(gvr::CheckTarget("CUSA00419", "01.00") == gvr::TargetCheck::Ok);
-    CHECK(gvr::CheckTarget("CUSA00419", "01.55") == gvr::TargetCheck::OtherVersion);
-    CHECK(gvr::CheckTarget("CUSA00411", "01.00") == gvr::TargetCheck::Ok);
-    CHECK(gvr::CheckTarget("CUSA00411", "01.55") == gvr::TargetCheck::OtherVersion);
-    CHECK(gvr::CheckTarget("CUSA00880", "01.00") == gvr::TargetCheck::WrongTitle);
-    CHECK(gvr::CheckTarget(nullptr, nullptr) == gvr::TargetCheck::WrongTitle);
+    CHECK(gvr::IsSupportedTitle("CUSA00419"));
+    CHECK(gvr::IsSupportedTitle("CUSA00411"));
+    CHECK(gvr::IsSupportedTitle("CUSA00880"));
+    CHECK(!gvr::IsSupportedTitle("CUSA00001"));
+    CHECK(!gvr::IsSupportedTitle(""));
+    CHECK(!gvr::IsSupportedTitle(nullptr));
 }
 
 }  // namespace

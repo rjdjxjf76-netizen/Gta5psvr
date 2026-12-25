@@ -15,7 +15,8 @@ NAME   := gta5psvr
 OUT    := out
 OBJDIR := $(OUT)/obj
 
-LIBS := -lSceLibcInternal -lGoldHEN_Hook -lkernel -lSceSysmodule -lSceUserService
+# Only libraries every game process has. Anything else is resolved at run time.
+LIBS := -lSceLibcInternal -lGoldHEN_Hook -lkernel
 
 SRCS := $(wildcard src/core/*.cpp) $(wildcard src/orbis/*.cpp)
 OBJS := $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(SRCS))

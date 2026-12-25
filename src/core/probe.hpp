@@ -54,8 +54,7 @@ void FormatSummary(const ProbeReport& report, char* out, size_t size);
 // "-" for a call that never happened, otherwise hex.
 void FormatCode(int32_t code, char* out, size_t size);
 
-enum class TargetCheck { Ok, OtherVersion, WrongTitle };
-
-[[nodiscard]] TargetCheck CheckTarget(const char* titleId, const char* version);
+// true for any known GTA V title ID, whatever the game version.
+[[nodiscard]] bool IsSupportedTitle(const char* titleId);
 
 }  // namespace gvr
